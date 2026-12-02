@@ -1,3 +1,4 @@
+import { testPattern } from '../utils/testPattern';
 import DOMPurify from 'isomorphic-dompurify';
 import sanitizeHtml from 'sanitize-html';
 
@@ -70,7 +71,7 @@ export class XSSDetector {
 
         // Check for XSS patterns
         this.patterns.forEach(pattern => {
-            if (pattern.test(stringInput)) {
+            if (testPattern(pattern, stringInput)) {
                 threats.push({
                     type: 'XSS',
                     severity: 'HIGH',

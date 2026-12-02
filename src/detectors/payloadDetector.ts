@@ -1,3 +1,4 @@
+import { testPattern } from '../utils/testPattern';
 import { SecurityThreat, DetectorOptions, DetectedPayload } from '../types/detector';
 
 interface PayloadPattern {
@@ -58,7 +59,7 @@ export class PayloadDetector {
 
         // Check custom rules first
         this.options.customRules.forEach(pattern => {
-            if (pattern.test(input)) {
+            if (testPattern(pattern, input)) {
                 payloads.push({
                     type: 'CUSTOM_RULE',
                     value: input,
