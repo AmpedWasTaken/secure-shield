@@ -79,7 +79,7 @@ export class SecureShield {
     }
 
     private report(event: SecurityEvent): void {
-        this.logger.warn('Security event', { ...event });
+        try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
         try { this.config.onThreat?.(event); } catch { /* observer must not control requests */ }
     }
 

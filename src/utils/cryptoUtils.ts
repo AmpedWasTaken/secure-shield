@@ -36,7 +36,7 @@ export class CryptoUtils {
 
         if (this.options.algorithm !== 'aes-256-gcm') throw new Error('Only aes-256-gcm is supported');
         if (options.secretKey !== undefined) {
-            this.secretKey = Buffer.from(options.secretKey);
+            this.secretKey = typeof options.secretKey === 'string' ? Buffer.from(options.secretKey, 'utf8') : Buffer.from(options.secretKey);
             if (this.secretKey.length !== 32) throw new Error('Encryption key must be 32 bytes');
         }
     }
@@ -63,6 +63,7 @@ export class CryptoUtils {
     }
 
     async verifyPassword(password: string, hash: string, salt: string): Promise<boolean> {
+        if (!/^[a-f0-9]{32}$/i.test(salt) || !/^(?:[a-f0-9]{2})+$/i.test(hash) || hash.length !== this.options.keyLength * 2) return false;
         const verifyHash = await promisify(crypto.pbkdf2)(
             password,
             Buffer.from(salt, 'hex'),
@@ -80,7 +81,8 @@ export class CryptoUtils {
         const cipher = crypto.createCipheriv(
             this.options.algorithm,
             this.requireKey(),
-            iv
+            iv,
+            { authTagLength: 16 }
         ) as crypto.CipherGCM;
 
         const stringData = typeof data === 'string' ? data : JSON.stringify(data);
@@ -96,18 +98,17 @@ export class CryptoUtils {
     }
 
     decrypt(encryptedData: EncryptedData): string {
+        if (!/^[a-f0-9]{24}$/i.test(encryptedData.iv) || !/^[a-f0-9]{32}$/i.test(encryptedData.authTag) || !/^(?:[a-f0-9]{2})*$/i.test(encryptedData.encrypted)) throw new Error('Invalid encrypted data');
         const decipher = crypto.createDecipheriv(
             this.options.algorithm,
             this.requireKey(),
-            Buffer.from(encryptedData.iv, 'hex')
+            Buffer.from(encryptedData.iv, 'hex'),
+            { authTagLength: 16 }
         ) as crypto.DecipherGCM;
 
         decipher.setAuthTag(Buffer.from(encryptedData.authTag, 'hex'));
 
-        let decrypted = decipher.update(encryptedData.encrypted, 'hex', 'utf8');
-        decrypted += decipher.final('utf8');
-
-        return decrypted;
+        return Buffer.concat([decipher.update(Buffer.from(encryptedData.encrypted, 'hex')), decipher.final()]).toString('utf8');
     }
 
     generateToken(length: number = 32): string {

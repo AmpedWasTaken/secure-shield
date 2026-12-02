@@ -20,10 +20,8 @@ export class SQLInjectionDetector {
             /\bSELECT\b[^;\r\n]{1,256}\bFROM\b/i,
             /\b(?:INSERT\s+INTO|DROP\s+TABLE|DELETE\s+FROM)\b/i,
             /(\b)(OR|AND)(\b)\s*\d+\s*=\s*\d+/i,
-            /(\b)(OR|AND)(\b)\s*['"].*?['"]\s*=\s*['"].*?['"]/i,
-
-
-            /\/\*.*?\*\//i,
+            /\b(?:OR|AND)\b\s*['"][^'"\r\n]{0,128}['"]\s*=\s*['"][^'"\r\n]{0,128}['"]/i,
+            /\/\*[^\r\n]{0,256}\*\//i,
             /EXEC(\s|\+)+(XP|SP|MASTER)/i,
             /INFORMATION_SCHEMA/i,
             /\bCONCAT\s*\(/i

@@ -29,7 +29,7 @@ export class SecurityHeaders {
     }
 
     middleware() {
-        return (req: Request, res: Response, next: NextFunction): void => {
+        return (_req: Request, res: Response, next: NextFunction): void => {
             // HTTP Strict Transport Security
             if (this.options.hsts) {
                 res.setHeader(

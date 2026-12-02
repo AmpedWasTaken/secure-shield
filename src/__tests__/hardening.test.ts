@@ -55,10 +55,19 @@ describe('production hardening', () => {
             expect(res.status).toHaveBeenCalledWith(413);
         } finally { shield.close(); }
     });
+    it('inspects query values and honors the disabled rate limit', async () => {
+        const shield = new SecureShield({ rateLimit: false });
+        try {
+            const res = response();
+            await shield.middleware()(request({ query: { q: '<script>example()</script>' } }), res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(403);
+        } finally { shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
         const encrypted = new CryptoUtils({ secretKey }).encrypt('data');
         expect(new CryptoUtils({ secretKey }).decrypt(encrypted)).toBe('data');
+        expect(() => new CryptoUtils({ secretKey }).decrypt({ ...encrypted, authTag: encrypted.authTag.slice(0, 8) })).toThrow();
     });
 });

@@ -42,6 +42,7 @@ export class RequestValidator {
         const host = req.get('host') || '';
         if (options.validateHost && (!host || /[\s/@\\]/.test(host))) return { status: 400, code: 'INVALID_HOST' };
         if (options.allowedHosts.length && !options.allowedHosts.some(value => value.toLowerCase() === host.toLowerCase())) return { status: 400, code: 'HOST_NOT_ALLOWED' };
+        // eslint-disable-next-line no-control-regex
         if (/[\x00-\x1f\x7f]/.test(req.url || '') || /[\x00-\x1f\x7f]/.test(host)) return { status: 400, code: 'INVALID_CHARACTERS' };
         return undefined;
     }

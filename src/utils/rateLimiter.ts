@@ -27,7 +27,7 @@ export class RateLimiter {
         this.maxClients = options.maxClients ?? 10000;
         this.keyGenerator = options.keyGenerator;
         for (const n of [this.windowMs, this.maxRequests, this.maxClients]) {
-            if (!Number.isSafeInteger(n) || n < 1) throw new RangeError('Invalid rate limit configuration');
+            if (!Number.isSafeInteger(n) || n < 1 || n > 2147483647) throw new RangeError('Invalid rate limit configuration');
         }
         this.timer = setInterval(() => this.cleanup(), Math.min(this.windowMs, 60000));
         this.timer.unref();
@@ -49,8 +49,7 @@ export class RateLimiter {
         let record = this.store.get(clientId);
         if (!record || now >= record.reset) {
             if (!record && this.store.size >= this.maxClients) {
-                this.cleanup(now);
-                if (this.store.size >= this.maxClients) return { allowed: false, remaining: 0, reset: now + this.windowMs, limit: this.maxRequests };
+                return { allowed: false, remaining: 0, reset: now + this.windowMs, limit: this.maxRequests };
             }
             record = { count: 0, reset: now + this.windowMs };
             this.store.set(clientId, record);

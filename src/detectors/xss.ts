@@ -36,7 +36,7 @@ export class XSSDetector {
 
         this.patterns = [
             // Script injection
-            /<script[^>]*>[\s\S]*?<\/script>/i,
+            /<script\b/i,
             /(javascript|vbscript|expression|data):/i,
             /<[^>]{0,256}\son[a-z]+\s*=/i,
 
@@ -59,7 +59,7 @@ export class XSSDetector {
             /innerHTML|outerHTML/i,
 
             // Base64 encoded JavaScript
-            /base64.*(?=<\/script>)/i,
+            /base64[^\r\n]{0,256}(?=<\/script>)/i,
             
             ...(options.patterns || [])
         ];

@@ -23,17 +23,17 @@ export class PayloadDetector {
 
         this.patterns = [
             {
-                pattern: /<script[\s\S]*?>[\s\S]*?<\/script>/gi,
+                pattern: /<script\b/i,
                 type: 'XSS',
                 confidence: 0.9
             },
             {
-                pattern: /(\b)(on\w+\s*=)/gi,
+                pattern: /<[^>]{0,256}\son[a-z]+\s*=/i,
                 type: 'XSS',
                 confidence: 0.8
             },
             {
-                pattern: /(SELECT|INSERT|UPDATE|DELETE|DROP|UNION)\s+.*?(\bFROM\b|\bINTO\b|\bTABLE\b)/gi,
+                pattern: /\b(?:SELECT|INSERT|DELETE|DROP)\s+[^\r\n]{0,256}\b(?:FROM|INTO|TABLE)\b/i,
                 type: 'SQL_INJECTION',
                 confidence: 0.9
             },
