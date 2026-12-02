@@ -37,7 +37,7 @@
   "homepage": "https://github.com/ampedwastaken/secure-shield#readme",
   "dependencies": {
     "express": "^4.22.3",
-    "helmet": "^7.2.0",
+    "helmet": "^8.3.0",
     "isomorphic-dompurify": "^1.13.0",
     "sanitize-html": "^2.18.2",
     "sqlstring": "^2.3.3",
