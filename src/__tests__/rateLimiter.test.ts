@@ -11,6 +11,8 @@ describe('RateLimiter', () => {
     rateLimiter = new RateLimiter(config);
   });
 
+  afterEach(() => rateLimiter.destroy());
+
   it('should allow requests within limit', () => {
     const clientId = '127.0.0.1';
     expect(rateLimiter.checkLimit(clientId)).toBe(true);
@@ -24,14 +26,18 @@ describe('RateLimiter', () => {
     expect(rateLimiter.checkLimit(clientId)).toBe(false);
   });
 
-  it('should reset after window expires', async () => {
+  it('should reset after window expires', () => {
     const clientId = '127.0.0.1';
     expect(rateLimiter.checkLimit(clientId)).toBe(true);
     expect(rateLimiter.checkLimit(clientId)).toBe(true);
     expect(rateLimiter.checkLimit(clientId)).toBe(false);
     
-    await new Promise(resolve => setTimeout(resolve, config.windowMs));
-    expect(rateLimiter.checkLimit(clientId)).toBe(true);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + config.windowMs + 1);
+    try {
+      expect(rateLimiter.checkLimit(clientId)).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('should return correct limit info', () => {
