@@ -1,3 +1,4 @@
+import { testPattern } from '../utils/testPattern';
 import { SecurityThreat, DetectorOptions } from '../types/detector';
 
 export class SQLInjectionDetector {
@@ -15,16 +16,16 @@ export class SQLInjectionDetector {
         };
 
         this.sqlPatterns = [
-            /(\b)(SELECT|INSERT|UPDATE|DELETE|DROP|UNION)(\b)/gi,
-            /(\b)(FROM|INTO|WHERE|TABLE)(\b)/gi,
-            /(\b)(OR|AND)(\b)\s*\d+\s*=\s*\d+/gi,
-            /(\b)(OR|AND)(\b)\s*['"].*?['"]\s*=\s*['"].*?['"]/gi,
-            /--[^\n]*/gi,
-            /;.*/gi,
-            /\/\*.*?\*\//gi,
-            /EXEC(\s|\+)+(XP|SP|MASTER)/gi,
-            /INFORMATION_SCHEMA/gi,
-            /CONCAT\s*\([^\)]*\)/gi
+            /(\b)(SELECT|INSERT|UPDATE|DELETE|DROP|UNION)(\b)/i,
+            /(\b)(FROM|INTO|WHERE|TABLE)(\b)/i,
+            /(\b)(OR|AND)(\b)\s*\d+\s*=\s*\d+/i,
+            /(\b)(OR|AND)(\b)\s*['"].*?['"]\s*=\s*['"].*?['"]/i,
+            /--[^\n]*/i,
+            /;.*/i,
+            /\/\*.*?\*\//i,
+            /EXEC(\s|\+)+(XP|SP|MASTER)/i,
+            /INFORMATION_SCHEMA/i,
+            /CONCAT\s*\([^\)]*\)/i
         ];
     }
 
@@ -47,7 +48,7 @@ export class SQLInjectionDetector {
 
         // Check custom rules
         this.options.customRules.forEach(pattern => {
-            if (pattern.test(input)) {
+            if (testPattern(pattern, input)) {
                 threats.push({
                     type: 'SQL_INJECTION',
                     severity: 'HIGH',
@@ -59,7 +60,7 @@ export class SQLInjectionDetector {
 
         // Check predefined patterns
         this.sqlPatterns.forEach(pattern => {
-            if (pattern.test(input)) {
+            if (testPattern(pattern, input)) {
                 threats.push({
                     type: 'SQL_INJECTION',
                     severity: 'HIGH',
