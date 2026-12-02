@@ -1,0 +1,41 @@
+name: Dependency audit preparation
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Audit existing locks
+        shell: bash
+        run: |
+          for dir in . test-app; do
+            (cd "$dir"; echo "AUDIT_BEFORE $dir"; npm audit --json > /tmp/audit.json || true
+            node -e 'const a=require("/tmp/audit.json");console.log(JSON.stringify({metadata:a.metadata,vulnerabilities:Object.fromEntries(Object.entries(a.vulnerabilities||{}).map(([k,v])=>[k,{severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==="string"?x:{title:x.title,range:x.range,url:x.url})}]))}))')
+          done
+      - name: Resolve patched dependency trees
+        shell: bash
+        run: |
+          npm pkg delete devDependencies.npm devDependencies.install
+          npm pkg set 'dependencies.sqlstring=^2.3.3'
+          npm pkg delete devDependencies.sqlstring
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm update --package-lock-only --ignore-scripts --no-audit
+          npm audit fix --package-lock-only --ignore-scripts || true
+          cd test-app
+          npm update --package-lock-only --ignore-scripts --no-audit
+          npm audit fix --package-lock-only --ignore-scripts || true
+      - name: Report resolved audit and manifests
+        shell: bash
+        run: |
+          for dir in . test-app; do
+            (cd "$dir"; echo "AUDIT_AFTER $dir"; npm audit --json > /tmp/audit.json || true
+            node -e 'const a=require("/tmp/audit.json");console.log(JSON.stringify({metadata:a.metadata,vulnerabilities:Object.fromEntries(Object.entries(a.vulnerabilities||{}).map(([k,v])=>[k,{severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==="string"?x:{title:x.title,range:x.range,url:x.url})}]))}))')
+          done
+          node -e 'const fs=require("fs");for(const p of ["package.json","package-lock.json","test-app/package.json","test-app/package-lock.json"]){const b=fs.readFileSync(p).toString("base64");for(let i=0;i<b.length;i+=8000)console.log("LOCKDATA "+p+" "+i+" "+b.slice(i,i+8000));console.log("LOCKEND "+p+" "+b.length)}'
