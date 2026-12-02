@@ -23,12 +23,15 @@ jobs:
         shell: bash
         run: |
           npm pkg delete devDependencies.npm devDependencies.install
+          npm pkg set 'devDependencies.@typescript-eslint/eslint-plugin=^8.74.0' 'devDependencies.@typescript-eslint/parser=^8.74.0'
           npm pkg set 'dependencies.sqlstring=^2.3.3'
           npm pkg delete devDependencies.sqlstring
           npm install --package-lock-only --ignore-scripts --no-audit
           npm update --package-lock-only --ignore-scripts --no-audit
           npm audit fix --package-lock-only --ignore-scripts || true
           cd test-app
+          npm pkg set 'devDependencies.nodemon=^3.1.14'
+          npm install --package-lock-only --ignore-scripts --no-audit
           npm update --package-lock-only --ignore-scripts --no-audit
           npm audit fix --package-lock-only --ignore-scripts || true
       - name: Report resolved audit and manifests
