@@ -1,198 +1,147 @@
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import { XSSDetector } from './detectors/xss';
 import { SQLInjectionDetector } from './detectors/sqlInjection';
 import { NoSQLInjectionDetector } from './detectors/noSqlInjection';
 import { PayloadDetector } from './detectors/payloadDetector';
-import { RateLimiter } from './utils/rateLimiter';
+import { RateLimiter, RateLimitConfig } from './utils/rateLimiter';
 import Logger from './utils/logger';
-import { SecurityHeaders } from './utils/securityHeaders';
-import { RequestValidator } from './utils/requestValidator';
+import { SecurityHeaders, SecurityHeadersOptions } from './utils/securityHeaders';
+import { RequestValidator, RequestValidatorOptions } from './utils/requestValidator';
 import { InputSanitizer, DefaultInputSanitizer } from './utils/inputSanitizer';
 import { ConfigManager } from './utils/configManager';
-import { CryptoUtils } from './utils/cryptoUtils';
-import { 
-    SecureShieldOptions, 
-    SecurityThreat,
-    ThreatDetection,
-    EncryptedData,
-    SQLOptions,
-    NoSQLOptions,
-    PayloadOptions,
-    SecurityConfig,
-    ExtendedRequest
-} from './types';
+import { CryptoUtils, CryptoOptions } from './utils/cryptoUtils';
+import { collectFields, defaultLimits, InspectionLimits } from './utils/requestInput';
+import type { EncryptedData, LogOptions, XSSOptions, SQLOptions, NoSQLOptions, PayloadOptions } from './types';
 
 export interface RequestHandler {
     (req: Request, res: Response, next: NextFunction): Promise<void> | void;
 }
 
+export interface SecurityEvent {
+    action: 'block' | 'monitor';
+    category: string;
+    source: string;
+}
+
+export interface ShieldOptions {
+    enabled?: boolean;
+    mode?: 'block' | 'monitor';
+    sqlProtection?: boolean;
+    xssProtection?: boolean;
+    noSqlProtection?: boolean;
+    payloadProtection?: boolean;
+    xssOptions?: XSSOptions;
+    sqlOptions?: SQLOptions;
+    noSqlOptions?: NoSQLOptions;
+    payloadOptions?: PayloadOptions;
+    rateLimit?: false | (Partial<RateLimitConfig> & { enabled?: boolean });
+    rateLimiting?: Partial<RateLimitConfig>;
+    securityHeaders?: false | (SecurityHeadersOptions & { enabled?: boolean });
+    requestValidation?: RequestValidatorOptions;
+    inspection?: Partial<InspectionLimits>;
+    logging?: LogOptions;
+    crypto?: CryptoOptions;
+    onThreat?: (event: SecurityEvent) => void;
+}
+
 export class SecureShield {
-    private options: Required<SecureShieldOptions>;
-    private xssDetector: XSSDetector = new XSSDetector();
-    private sqlDetector: SQLInjectionDetector = new SQLInjectionDetector();
-    private noSqlDetector: NoSQLInjectionDetector = new NoSQLInjectionDetector();
-    private payloadDetector: PayloadDetector = new PayloadDetector();
-    private rateLimiter: RateLimiter;
-    private logger: Logger = new Logger();
-    private securityHeaders: SecurityHeaders = new SecurityHeaders();
-    private requestValidator: RequestValidator = new RequestValidator();
-    private inputSanitizer: DefaultInputSanitizer;
-    private configManager = ConfigManager.getInstance();
-    private cryptoUtils: CryptoUtils = new CryptoUtils();
+    private readonly rateLimiter?: RateLimiter;
+    private readonly logger: Logger;
+    private readonly headers?: SecurityHeaders;
+    private readonly validator: RequestValidator;
+    private readonly sanitizer = new DefaultInputSanitizer();
+    private readonly crypto: CryptoUtils;
+    private readonly xss: XSSDetector;
+    private readonly sql: SQLInjectionDetector;
+    private readonly nosql: NoSQLInjectionDetector;
+    private readonly payload: PayloadDetector;
+    private readonly limits: InspectionLimits;
+    private readonly config: Readonly<ShieldOptions>;
 
-    constructor(config?: SecurityConfig) {
-        this.options = {
-            enabled: true,
-            xssOptions: {},
-            sqlOptions: {},
-            noSqlOptions: {},
-            payloadOptions: {},
-            rateLimit: {
-                windowMs: config?.rateLimiting?.windowMs || 60000,
-                maxRequests: config?.rateLimiting?.maxRequests || 100
-            },
-            logging: {},
-            securityHeaders: {},
-        };
-
-        this.inputSanitizer = new DefaultInputSanitizer();
-        this.rateLimiter = new RateLimiter({
-            windowMs: config?.rateLimiting?.windowMs || 60000,
-            maxRequests: config?.rateLimiting?.maxRequests || 100
-        });
-
-        this.initializeComponents();
+    constructor(config: ShieldOptions = {}) {
+        if (config.mode !== undefined && config.mode !== 'block' && config.mode !== 'monitor') throw new Error('Invalid security mode');
+        this.config = { ...config };
+        this.limits = { ...defaultLimits, ...config.inspection };
+        for (const value of Object.values(this.limits)) {
+            if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid inspection limit');
+        }
+        this.xss = new XSSDetector(config.xssOptions);
+        this.sql = new SQLInjectionDetector({ maxLength: this.limits.maxFieldBytes, ...config.sqlOptions });
+        this.nosql = new NoSQLInjectionDetector(config.noSqlOptions);
+        this.payload = new PayloadDetector(config.payloadOptions);
+        this.validator = new RequestValidator(config.requestValidation);
+        this.crypto = new CryptoUtils(config.crypto);
+        const headers = config.securityHeaders;
+        if (headers !== false && headers?.enabled !== false) this.headers = new SecurityHeaders(headers);
+        const rate = config.rateLimit ?? config.rateLimiting;
+        if (rate !== false && (rate as { enabled?: boolean } | undefined)?.enabled !== false) this.rateLimiter = new RateLimiter(rate);
+        this.logger = new Logger({ enabled: false, ...config.logging });
     }
 
-    private initializeComponents(): void {
-        this.xssDetector = new XSSDetector(this.options.xssOptions);
-        this.sqlDetector = new SQLInjectionDetector(this.options.sqlOptions as SQLOptions);
-        this.noSqlDetector = new NoSQLInjectionDetector(this.options.noSqlOptions as NoSQLOptions);
-        this.payloadDetector = new PayloadDetector(this.options.payloadOptions as PayloadOptions);
-        this.logger = new Logger(this.options.logging);
-        this.securityHeaders = new SecurityHeaders(this.options.securityHeaders);
-        this.requestValidator = new RequestValidator();
-        this.cryptoUtils = new CryptoUtils();
-    }
-
-    private processThreats(detections: ThreatDetection[]): SecurityThreat[] {
-        return detections.map(detection => ({
-            type: detection.type,
-            severity: detection.severity,
-            value: detection.value,
-            confidence: detection.confidence,
-            description: `Detected ${detection.type} threat with ${detection.confidence * 100}% confidence`,
-            detectionPattern: detection.matchedPattern?.toString(),
-            location: detection.value ? `Found in: ${detection.value}` : undefined
-        }));
-    }
-
-    private async validateRequest(req: Request): Promise<void> {
-        return new Promise<void>((resolve, reject) => {
-            const nextFn: NextFunction = (error: unknown) => {
-                if (error instanceof Error) {
-                    reject(new Error(typeof error === 'string' ? error : error.message));
-                } else {
-                    resolve();
-                }
-            };
-            this.requestValidator.middleware()(req, {} as Response, nextFn);
-        });
+    private report(event: SecurityEvent): void {
+        try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
+        try { this.config.onThreat?.(event); } catch { /* observer must not control requests */ }
     }
 
     middleware(): RequestHandler {
-        return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-            if (!this.options.enabled) {
-                next();
+        return async (req, res, next) => {
+            if (this.config.enabled === false) { next(); return; }
+            try {
+                this.headers?.middleware()(req, res, () => undefined);
+                const rate = this.rateLimiter?.consume(this.rateLimiter.getClientId(req));
+                if (rate && !rate.allowed) {
+                    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))));
+                    res.status(429).json({ error: 'TOO_MANY_REQUESTS' });
+                    return;
+                }
+                const failure = this.validator.validate(req);
+                if (failure) {
+                    if (failure.allow) res.setHeader('Allow', failure.allow);
+                    res.status(failure.status).json({ error: failure.code }); return;
+                }
+                const fields = collectFields(req, this.limits);
+                if (!fields) { res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
+                for (const field of fields) {
+                    if (field.key && ['__proto__', 'constructor', 'prototype'].includes(field.value)) {
+                        this.report({ action: 'block', category: 'UNSAFE_OBJECT_KEY', source: field.source });
+                        res.status(400).json({ error: 'INVALID_REQUEST' });
+                        return;
+                    }
+                    const category = field.key && this.config.noSqlProtection !== false && /^\$[a-z]+$/i.test(field.value) ? 'NOSQL_INJECTION'
+                        : this.config.xssProtection !== false && this.xss.detect(field.value).length ? 'XSS'
+                        : this.config.sqlProtection !== false && this.sql.detect(field.value).length ? 'SQL_INJECTION'
+                        : !field.key && this.config.noSqlProtection !== false && this.nosql.detect(field.value).length ? 'NOSQL_INJECTION'
+                        : this.config.payloadProtection !== false && this.payload.detect(field.value).length ? 'MALICIOUS_PAYLOAD'
+                        : undefined;
+                    if (category) {
+                        const action = this.config.mode === 'monitor' ? 'monitor' : 'block';
+                        this.report({ action, category, source: field.source });
+                        if (action === 'block') { res.status(403).json({ error: 'SECURITY_THREAT_DETECTED' }); return; }
+                    }
+                }
+            } catch (error) {
+                next(error);
                 return;
             }
-
-            try {
-                // Apply security headers
-                this.securityHeaders.middleware()(req, res, () => {});
-
-                // Rate limiting check
-                const rateLimit = await this.asyncCheckRateLimit(req as ExtendedRequest);
-                if (!rateLimit) {
-                    this.logger.warn('Rate limit exceeded', { ip: req.ip });
-                    res.status(429).json({ error: 'Too Many Requests' });
-                    return;
-                }
-
-                // Request validation
-                try {
-                    await this.validateRequest(req);
-                } catch (error) {
-                    this.logger.error('Request validation failed', { error });
-                    res.status(400).json({ error: 'Invalid Request' });
-                    return;
-                }
-
-                // Threat detection
-                const detections: ThreatDetection[] = [
-                    ...this.xssDetector.detect(req.body),
-                    ...this.sqlDetector.detect(req.query),
-                    ...this.noSqlDetector.detect(req.body),
-                    ...this.payloadDetector.detect(req.body)
-                ] as ThreatDetection[];
-
-                const threats = this.processThreats(detections);
-
-                if (threats.length > 0) {
-                    this.logger.warn('Security threats detected', { threats });
-                    res.status(403).json({ error: 'Security Threat Detected' });
-                    return;
-                }
-
-                next();
-            } catch (error) {
-                this.logger.error('Security middleware error', { error });
-                next(error);
-            }
+            next();
         };
     }
 
-    sanitizeInput(input: string | number | boolean | Record<string, unknown>): string {
-        return this.inputSanitizer.sanitize(input);
-    }
-
-    validateInput(input: string | number | boolean | Record<string, unknown>): boolean {
-        return this.inputSanitizer.validate(input);
-    }
-
-    encrypt(data: string | Record<string, unknown>): EncryptedData {
-        return this.cryptoUtils.encrypt(data);
-    }
-
-    decrypt(encryptedData: EncryptedData): string {
-        return this.cryptoUtils.decrypt(encryptedData);
-    }
-
-    async checkRequest(req: Request): Promise<boolean> {
-        return new Promise((resolve) => {
-            this.requestValidator.middleware()(req, {} as Response, () => {
-                resolve(true);
-            });
-        });
-    }
-
-    private async asyncCheckRateLimit(req: ExtendedRequest): Promise<boolean> {
-        const clientId = this.rateLimiter.getClientId(req);
-        return this.rateLimiter.checkLimit(clientId);
-    }
+    sanitizeInput(input: string | number | boolean | Record<string, unknown>): string { return this.sanitizer.sanitize(input); }
+    validateInput(input: string | number | boolean | Record<string, unknown>): boolean { return this.sanitizer.validate(input); }
+    encrypt(data: string | Record<string, unknown>): EncryptedData { return this.crypto.encrypt(data); }
+    decrypt(data: EncryptedData): string { return this.crypto.decrypt(data); }
+    async checkRequest(req: Request): Promise<boolean> { return !this.validator.validate(req) && !!collectFields(req, this.limits); }
+    close(): void { this.rateLimiter?.destroy(); this.logger.close(); }
 }
 
-// Export all components for individual use
+export function secureShield(options?: ShieldOptions): RequestHandler {
+    return new SecureShield(options).middleware();
+}
+
 export {
-    XSSDetector,
-    SQLInjectionDetector,
-    NoSQLInjectionDetector,
-    PayloadDetector,
-    RateLimiter,
-    Logger,
-    SecurityHeaders,
-    RequestValidator,
-    InputSanitizer,
-    ConfigManager,
-    CryptoUtils
-}; 
+    XSSDetector, SQLInjectionDetector, NoSQLInjectionDetector, PayloadDetector,
+    RateLimiter, Logger, SecurityHeaders, RequestValidator, InputSanitizer,
+    ConfigManager, CryptoUtils
+};
+export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, SecurityHeadersOptions };

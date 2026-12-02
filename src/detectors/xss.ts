@@ -36,15 +36,15 @@ export class XSSDetector {
 
         this.patterns = [
             // Script injection
-            /<script[^>]*>[\s\S]*?<\/script>/i,
+            /<script\b/i,
             /(javascript|vbscript|expression|data):/i,
-            /on\w+\s*=/i,
+            /<[^>]{0,256}\son[a-z]+\s*=/i,
 
             // Event handlers
             /on(load|error|mouse|key|focus|blur|change|submit)\s*=/i,
 
             // Data URIs
-            /data:\s*[^,]+\s*,/i,
+            /data:[^,\s]{1,128},/i,
 
             // JavaScript functions
             /eval\s*\(/i,
@@ -59,7 +59,7 @@ export class XSSDetector {
             /innerHTML|outerHTML/i,
 
             // Base64 encoded JavaScript
-            /base64.*(?=<\/script>)/i,
+            /base64[^\r\n]{0,256}(?=<\/script>)/i,
             
             ...(options.patterns || [])
         ];
@@ -136,7 +136,7 @@ export class XSSDetector {
     private convertToString(input: string | object): string {
         if (typeof input === 'string') return input;
         if (typeof input === 'object') {
-            return JSON.stringify(input);
+            return JSON.stringify(input) ?? '';
         }
         return String(input);
     }

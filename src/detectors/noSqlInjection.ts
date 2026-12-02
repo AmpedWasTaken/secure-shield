@@ -48,44 +48,32 @@ export class NoSQLInjectionDetector {
 
     private detectObjectInjection(obj: QueryObject): SecurityThreat[] {
         const threats: SecurityThreat[] = [];
-
-        for (const [key, value] of Object.entries(obj)) {
-            // Check for MongoDB operators
-            if (this.operatorPattern.test(key)) {
-                threats.push({
-                    type: 'NOSQL_INJECTION',
-                    severity: 'HIGH',
-                    description: 'MongoDB operator detected',
-                    location: key,
-                    value: String(value)
-                });
-            }
-
-            // Recursively check nested objects
-            if (typeof value === 'object' && value !== null) {
-                function isQueryObject(obj: unknown): obj is QueryObject {
-                    return typeof obj === 'object' && obj !== null;
+        const seen = new WeakSet<object>();
+        const stack: { value: object; depth: number }[] = [{ value: obj, depth: 0 }];
+        let nodes = 0;
+        while (stack.length) {
+            const { value, depth } = stack.pop()!;
+            if (seen.has(value)) continue;
+            seen.add(value);
+            if (depth > 32 || ++nodes > 2048) return [{ type: 'NOSQL_INJECTION', severity: 'MEDIUM', description: 'Inspection limit exceeded' }];
+            for (const key of Object.keys(value)) {
+                if (++nodes > 2048) return [{ type: 'NOSQL_INJECTION', severity: 'MEDIUM', description: 'Inspection limit exceeded' }];
+                const descriptor = Object.getOwnPropertyDescriptor(value, key);
+                if (!descriptor || !('value' in descriptor)) continue;
+                if (this.operatorPattern.test(key)) {
+                    threats.push({ type: 'NOSQL_INJECTION', severity: 'HIGH', description: 'MongoDB operator detected', location: key });
                 }
-                
-                if (Array.isArray(value)) {
-                    value.forEach((item) => {
-                        if (isQueryObject(item)) {
-                            threats.push(...this.detectObjectInjection(item));
-                        }
-                    });
-                }                 else {
-                    threats.push(...this.detectObjectInjection(value as QueryObject));
-                }
+                const child: unknown = descriptor.value;
+                if (typeof child === 'object' && child !== null) stack.push({ value: child, depth: depth + 1 });
             }
         }
-
         return threats;
     }
 
     private containsJavaScript(input: string): boolean {
         const lowerInput = input.toLowerCase();
         return this.jsKeywords.has(lowerInput) ||
-               /\bfunction\s*\(.*\)/.test(input) ||
+               /\bfunction\s*\([^\r\n]{0,256}\)/.test(input) ||
                /\beval\s*\(/.test(input);
     }
 } 

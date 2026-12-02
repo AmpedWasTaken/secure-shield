@@ -11,6 +11,8 @@ describe('RateLimiter', () => {
     rateLimiter = new RateLimiter(config);
   });
 
+  afterEach(() => rateLimiter.destroy());
+
   it('should allow requests within limit', () => {
     const clientId = '127.0.0.1';
     expect(rateLimiter.checkLimit(clientId)).toBe(true);

@@ -23,17 +23,17 @@ export class PayloadDetector {
 
         this.patterns = [
             {
-                pattern: /<script[\s\S]*?>[\s\S]*?<\/script>/gi,
+                pattern: /<script\b/i,
                 type: 'XSS',
                 confidence: 0.9
             },
             {
-                pattern: /(\b)(on\w+\s*=)/gi,
+                pattern: /<[^>]{0,256}\son[a-z]+\s*=/i,
                 type: 'XSS',
                 confidence: 0.8
             },
             {
-                pattern: /(SELECT|INSERT|UPDATE|DELETE|DROP|UNION)\s+.*?(\bFROM\b|\bINTO\b|\bTABLE\b)/gi,
+                pattern: /\b(?:SELECT|INSERT|DELETE|DROP)\s+[^\r\n]{0,256}\b(?:FROM|INTO|TABLE)\b/i,
                 type: 'SQL_INJECTION',
                 confidence: 0.9
             },
@@ -47,7 +47,7 @@ export class PayloadDetector {
 
     detect(input: string | Record<string, unknown>): SecurityThreat[] {
         if (typeof input !== 'string') {
-            input = JSON.stringify(input);
+            input = JSON.stringify(input) ?? '';
         }
 
         const detectedPayloads = this.detectPayloads(input);
@@ -71,7 +71,7 @@ export class PayloadDetector {
 
         // Check predefined patterns
         this.patterns.forEach(({ pattern, type, confidence }) => {
-            const matches = input.match(pattern);
+            const matches = testPattern(pattern, input) ? [input] : undefined;
             if (matches) {
                 matches.forEach(match => {
                     payloads.push({
