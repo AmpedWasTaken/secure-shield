@@ -14,8 +14,7 @@
     "secure-shield": "^1.0.0"
   },
   "devDependencies": {
-    "jest": "^29.7.0",
-    "nodemon": "^3.1.14"
+    "jest": "^29.7.0"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -47,6 +47,8 @@
 
 ## 📦 Installation
 
+Requires Node.js 22.12 or newer.
+
 ### 🛠️ Installation
 
 ```bash
