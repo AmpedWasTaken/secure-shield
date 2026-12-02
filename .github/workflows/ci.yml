@@ -20,6 +20,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - run: npm ci
       - run: npm run build
+      - run: node scripts/smoke-test.cjs
       - run: npm test -- --runInBand
       - run: npm run lint
       - run: npm pack --dry-run
