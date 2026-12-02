@@ -16,22 +16,23 @@ export class SQLInjectionDetector {
         };
 
         this.sqlPatterns = [
-            /(\b)(SELECT|INSERT|UPDATE|DELETE|DROP|UNION)(\b)/i,
-            /(\b)(FROM|INTO|WHERE|TABLE)(\b)/i,
+            /\bUNION\s+(?:ALL\s+)?SELECT\b/i,
+            /\bSELECT\b[^;\r\n]{1,256}\bFROM\b/i,
+            /\b(?:INSERT\s+INTO|DROP\s+TABLE|DELETE\s+FROM)\b/i,
             /(\b)(OR|AND)(\b)\s*\d+\s*=\s*\d+/i,
             /(\b)(OR|AND)(\b)\s*['"].*?['"]\s*=\s*['"].*?['"]/i,
-            /--[^\n]*/i,
-            /;.*/i,
+
+
             /\/\*.*?\*\//i,
             /EXEC(\s|\+)+(XP|SP|MASTER)/i,
             /INFORMATION_SCHEMA/i,
-            /CONCAT\s*\([^\)]*\)/i
+            /\bCONCAT\s*\(/i
         ];
     }
 
     detect(input: string | Record<string, unknown>): SecurityThreat[] {
         if (typeof input !== 'string') {
-            input = JSON.stringify(input);
+            input = JSON.stringify(input) ?? '';
         }
 
         const threats: SecurityThreat[] = [];

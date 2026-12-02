@@ -181,7 +181,7 @@ export interface SecurityRule {
 }
 
 export interface SecurityConfig {
-    customRules: SecurityRule[];
+    customRules?: SecurityRule[];
     rateLimiting?: {
         windowMs: number;
         maxRequests: number;

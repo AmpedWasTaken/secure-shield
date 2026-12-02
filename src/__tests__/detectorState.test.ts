@@ -5,10 +5,10 @@ import { XSSDetector } from '../detectors/xss';
 describe('detector regex state', () => {
     it('returns stable SQL detection results across repeated calls', () => {
         const detector = new SQLInjectionDetector();
-        const baseline = detector.detect('SELECT');
+        const baseline = detector.detect('UNION SELECT');
         expect(baseline.length).toBeGreaterThan(0);
         for (let i = 0; i < 100; i++) {
-            expect(detector.detect('SELECT')).toEqual(baseline);
+            expect(detector.detect('UNION SELECT')).toEqual(baseline);
         }
         expect(detector.detect('ordinary text')).toEqual([]);
     });

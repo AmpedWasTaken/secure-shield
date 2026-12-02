@@ -47,7 +47,7 @@ export class PayloadDetector {
 
     detect(input: string | Record<string, unknown>): SecurityThreat[] {
         if (typeof input !== 'string') {
-            input = JSON.stringify(input);
+            input = JSON.stringify(input) ?? '';
         }
 
         const detectedPayloads = this.detectPayloads(input);
@@ -71,7 +71,7 @@ export class PayloadDetector {
 
         // Check predefined patterns
         this.patterns.forEach(({ pattern, type, confidence }) => {
-            const matches = input.match(pattern);
+            const matches = testPattern(pattern, input) ? [input] : undefined;
             if (matches) {
                 matches.forEach(match => {
                     payloads.push({
