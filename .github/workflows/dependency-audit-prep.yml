@@ -30,7 +30,7 @@ jobs:
           npm update --package-lock-only --ignore-scripts --no-audit
           npm audit fix --package-lock-only --ignore-scripts || true
           cd test-app
-          npm pkg set 'devDependencies.nodemon=^3.1.14'
+          npm pkg delete devDependencies.nodemon
           npm install --package-lock-only --ignore-scripts --no-audit
           npm update --package-lock-only --ignore-scripts --no-audit
           npm audit fix --package-lock-only --ignore-scripts || true
