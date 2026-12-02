@@ -79,7 +79,7 @@ export class CryptoUtils {
     encrypt(data: string | object): EncryptedData {
         const iv = crypto.randomBytes(12);
         const cipher = crypto.createCipheriv(
-            this.options.algorithm,
+            'aes-256-gcm',
             this.requireKey(),
             iv,
             { authTagLength: 16 }
@@ -100,7 +100,7 @@ export class CryptoUtils {
     decrypt(encryptedData: EncryptedData): string {
         if (!/^[a-f0-9]{24}$/i.test(encryptedData.iv) || !/^[a-f0-9]{32}$/i.test(encryptedData.authTag) || !/^(?:[a-f0-9]{2})*$/i.test(encryptedData.encrypted)) throw new Error('Invalid encrypted data');
         const decipher = crypto.createDecipheriv(
-            this.options.algorithm,
+            'aes-256-gcm',
             this.requireKey(),
             Buffer.from(encryptedData.iv, 'hex'),
             { authTagLength: 16 }

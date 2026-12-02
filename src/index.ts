@@ -95,7 +95,10 @@ export class SecureShield {
                     return;
                 }
                 const failure = this.validator.validate(req);
-                if (failure) { res.status(failure.status).json({ error: failure.code }); return; }
+                if (failure) {
+                    if (failure.allow) res.setHeader('Allow', failure.allow);
+                    res.status(failure.status).json({ error: failure.code }); return;
+                }
                 const fields = collectFields(req, this.limits);
                 if (!fields) { res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
                 for (const field of fields) {

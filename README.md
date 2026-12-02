@@ -41,3 +41,10 @@ Call `shield.close()` when shutting down. Rate limits are process-local. Logging
 This package uses heuristic detectors; false positives and false negatives are possible. Distributed rate limiting, edge adapters, an independent security audit and performance benchmarks are not yet provided. See [SECURITY.md](SECURITY.md).
 
 MIT license.
+
+## Migration notes for the development branch
+
+- Node.js 22 or newer is required. The rate limiter is now a bounded, fixed-window, process-local limiter. Legacy brute-force options do not implement a separate authentication policy; use a login-specific control until that module is available.
+- Encryption requires a stable key; decryption returns UTF-8 text, including serialized JSON. Previously generated random keys cannot be reconstructed after process restart. Do not upgrade encrypted-data workflows without checking existing key availability.
+- Security headers are stricter, so test CSP against your frontend. The legacy generic payload detector overlaps other heuristic modules; disable it separately if you need to suppress those checks.
+- This branch has not completed release validation and should not be treated as a supported release.

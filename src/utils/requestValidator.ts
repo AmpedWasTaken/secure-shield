@@ -9,7 +9,7 @@ export interface RequestValidatorOptions {
     allowedHosts?: string[];
 }
 
-export interface ValidationFailure { status: number; code: string }
+export interface ValidationFailure { status: number; code: string; allow?: string }
 
 export class RequestValidator {
     private readonly options: Required<RequestValidatorOptions>;
@@ -29,7 +29,7 @@ export class RequestValidator {
 
     validate(req: Request): ValidationFailure | undefined {
         const { options } = this;
-        if (!options.allowedMethods.includes(req.method)) return { status: 405, code: 'METHOD_NOT_ALLOWED' };
+        if (!options.allowedMethods.includes(req.method)) return { status: 405, code: 'METHOD_NOT_ALLOWED', allow: options.allowedMethods.join(', ') };
         const contentType = req.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
         if (contentType && !options.allowedContentTypes.includes(contentType)) return { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' };
         if (options.validateContentLength) {
@@ -52,7 +52,7 @@ export class RequestValidator {
             try {
                 const failure = this.validate(req);
                 if (failure) {
-                    if (failure.status === 405) res.setHeader('Allow', this.options.allowedMethods.join(', '));
+                    if (failure.allow) res.setHeader('Allow', failure.allow);
                     res.status(failure.status).json({ error: failure.code });
                     return;
                 }

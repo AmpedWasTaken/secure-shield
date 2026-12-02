@@ -32,6 +32,7 @@ describe('production hardening', () => {
             const next = jest.fn();
             await shield.middleware()(request({ method: 'TRACE' }), res, next);
             expect(res.status).toHaveBeenCalledWith(405);
+            expect(res.setHeader).toHaveBeenCalledWith('Allow', expect.stringContaining('GET'));
             expect(next).not.toHaveBeenCalled();
         } finally { shield.close(); }
     });

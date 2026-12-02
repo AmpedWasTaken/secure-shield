@@ -31,7 +31,8 @@ export function collectFields(req: Request, limits: InspectionLimits): InputFiel
             if (seen.has(entry.value)) return undefined;
             seen.add(entry.value);
             if (!Array.isArray(entry.value) && Object.getPrototypeOf(entry.value) !== Object.prototype && Object.getPrototypeOf(entry.value) !== null) return undefined;
-            for (const key of Object.keys(entry.value)) {
+            for (const key in entry.value) {
+                if (!Object.prototype.hasOwnProperty.call(entry.value, key)) continue;
                 if (stack.length + nodes + 2 > limits.maxNodes) return undefined;
                 const desc = Object.getOwnPropertyDescriptor(entry.value, key);
                 if (!desc || !('value' in desc)) return undefined;
