@@ -8,6 +8,6 @@ module.exports = {
     sourceType: 'module',
   },
   rules: {
-    // Custom rules
+    '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
   },
 }; 

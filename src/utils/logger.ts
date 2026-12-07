@@ -26,7 +26,8 @@ export class Logger {
             if (!fs.existsSync(logDir)) {
                 fs.mkdirSync(logDir, { recursive: true });
             }
-            this.logStream = fs.createWriteStream(this.options.logPath, { flags: 'a' });
+            this.logStream = fs.createWriteStream(this.options.logPath, { flags: 'a', mode: 0o600 });
+            this.logStream.on('error', () => { this.logStream = null; });
         } catch (error) {
             console.error('Failed to initialize log stream:', error);
         }
@@ -63,7 +64,7 @@ export class Logger {
 
         const logMessage = JSON.stringify(entry) + '\n';
 
-        if (this.logStream) {
+        if (this.logStream && !this.logStream.writableNeedDrain) {
             this.logStream.write(logMessage);
         }
 

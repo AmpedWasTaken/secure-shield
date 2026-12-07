@@ -20,7 +20,7 @@ export class SecurityHeaders {
         this.options = {
             hsts: true,
             noSniff: true,
-            xssFilter: true,
+            xssFilter: false,
             frameguard: 'SAMEORIGIN',
             referrerPolicy: 'strict-origin-when-cross-origin',
             contentSecurityPolicy: true,
@@ -29,12 +29,12 @@ export class SecurityHeaders {
     }
 
     middleware() {
-        return (req: Request, res: Response, next: NextFunction): void => {
+        return (_req: Request, res: Response, next: NextFunction): void => {
             // HTTP Strict Transport Security
             if (this.options.hsts) {
                 res.setHeader(
                     'Strict-Transport-Security',
-                    'max-age=31536000; includeSubDomains; preload'
+                    'max-age=31536000'
                 );
             }
 
@@ -44,9 +44,7 @@ export class SecurityHeaders {
             }
 
             // XSS Protection Header
-            if (this.options.xssFilter) {
-                res.setHeader('X-XSS-Protection', '1; mode=block');
-            }
+            res.setHeader('X-XSS-Protection', '0');
 
             // Frameguard
             if (this.options.frameguard) {
@@ -72,7 +70,7 @@ export class SecurityHeaders {
     private getCSP(): string {
         const defaultDirectives = {
             "default-src": ["'self'"],
-            "script-src": ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+            "script-src": ["'self'"],
             "style-src": ["'self'", "'unsafe-inline'"],
             "img-src": ["'self'", "data:", "https:"],
             "font-src": ["'self'"],

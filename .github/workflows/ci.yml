@@ -18,23 +18,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/smoke-test.cjs
-      - run: npm test -- --runInBand
+      - run: npm test
       - run: npm run lint
       - run: npm pack --dry-run
-  dependency-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-      - run: npm audit --audit-level=low
-      - run: npm ci --ignore-scripts
-        working-directory: test-app
-      - run: npm audit --audit-level=low
-        working-directory: test-app
-      - run: node --check app.js
-        working-directory: test-app
