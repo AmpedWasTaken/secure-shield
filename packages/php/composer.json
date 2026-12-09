@@ -1,0 +1,14 @@
+{
+  "name": "ampedwastaken/secure-shield",
+  "description": "Local libinjection request inspection for PHP",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.2",
+    "ext-ffi": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "SecureShield\\": "src/"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { InjectionEngine, inspectInjection } from './engines/injection';
 import { XSSDetector } from './detectors/xss';
 import { SQLInjectionDetector } from './detectors/sqlInjection';
 import { NoSQLInjectionDetector } from './detectors/noSqlInjection';
@@ -27,6 +28,8 @@ export interface ShieldOptions {
     enabled?: boolean;
     mode?: 'block' | 'monitor';
     sqlProtection?: boolean;
+    /** Optional parser-based engine; replaces SQLi/XSS heuristics when configured. */
+    injectionEngine?: InjectionEngine;
     xssProtection?: boolean;
     noSqlProtection?: boolean;
     payloadProtection?: boolean;
@@ -108,8 +111,8 @@ export class SecureShield {
                         return;
                     }
                     const category = field.key && this.config.noSqlProtection !== false && /^\$[a-z]+$/i.test(field.value) ? 'NOSQL_INJECTION'
-                        : this.config.xssProtection !== false && this.xss.detect(field.value).length ? 'XSS'
-                        : this.config.sqlProtection !== false && this.sql.detect(field.value).length ? 'SQL_INJECTION'
+                        : this.config.xssProtection !== false && (this.config.injectionEngine ? inspectInjection(this.config.injectionEngine, 'xss', field.value) : this.xss.detect(field.value).length) ? 'XSS'
+                        : this.config.sqlProtection !== false && (this.config.injectionEngine ? inspectInjection(this.config.injectionEngine, 'sqli', field.value) : this.sql.detect(field.value).length) ? 'SQL_INJECTION'
                         : !field.key && this.config.noSqlProtection !== false && this.nosql.detect(field.value).length ? 'NOSQL_INJECTION'
                         : this.config.payloadProtection !== false && this.payload.detect(field.value).length ? 'MALICIOUS_PAYLOAD'
                         : undefined;
@@ -144,4 +147,6 @@ export {
     RateLimiter, Logger, SecurityHeaders, RequestValidator, InputSanitizer,
     ConfigManager, CryptoUtils
 };
+export { loadLibinjection } from './engines/injection';
+export type { InjectionEngine } from './engines/injection';
 export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, SecurityHeadersOptions };
