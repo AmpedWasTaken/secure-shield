@@ -10,7 +10,20 @@ Security middleware for Node.js and Express applications. Local request inspecti
 npm install secure-shield
 ```
 
-## Express
+## Express — quick start
+
+```ts
+import { secureShield } from 'secure-shield';
+
+// Register after your existing bounded body parser, before application handlers.
+const protection = secureShield({ mode: 'monitor' });
+app.use(protection);
+// Call protection.close() as part of your application's graceful shutdown.
+```
+
+The functional API uses the same engine as the class below. Monitor mode observes heuristic matches; structural validation, rate limiting, inspection limits and configured security headers still apply. Review these settings and existing CSP before production deployment. No dashboard or cloud service is required. Omit the mode only if you intend to use the existing blocking default.
+
+## Express — full configuration
 
 ```ts
 import express from 'express';
@@ -34,7 +47,11 @@ const shield = new SecureShield({
 });
 ```
 
-Call `shield.close()` when shutting down. Rate limits are process-local. Logging is off unless explicitly enabled. Observer events contain only category, action and source. An explicit stable 32-byte key is required for encryption. Store keys securely and do not use the generic sanitizer as a replacement for context-specific escaping or SQL parameters.
+Call `shield.close()` when shutting down. Rate limits are process-local. Logging is off unless explicitly enabled. Observer events contain only category, action and source. Rate-limit, request-validation and inspection-budget blocks also emit events. Callbacks may be asynchronous; callback failures do not change request decisions. Keep callbacks bounded and non-blocking. An explicit stable 32-byte key is required for encryption. Store keys securely and do not use the generic sanitizer as a replacement for context-specific escaping or SQL parameters.
+
+## Project roadmap
+
+Secure Shield aims to remain free, public and self-hostable, with a single framework-level integration and optional advanced configuration. See the [developer-first roadmap](docs/enterprise-roadmap.md) and [upstream research catalog](docs/research-catalog.md). These are plans, not shipped capabilities.
 
 ## Status
 
