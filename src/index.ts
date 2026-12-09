@@ -23,6 +23,7 @@ export interface ManagedRequestHandler extends RequestHandler {
     close(): void;
     diagnostics(): ShieldDiagnostics;
     assessRequest(req: Request): RequestAssessment;
+    readonly monitor?: SecurityMonitor;
 }
 
 export interface SecurityEvent {
@@ -76,10 +77,12 @@ export interface ShieldOptions {
     logging?: LogOptions;
     crypto?: CryptoOptions;
     onThreat?: (event: SecurityEvent) => void | Promise<void>;
-    monitor?: SecurityMonitor;
+    /** Enable a default local monitor or supply an explicitly configured instance. */
+    monitor?: boolean | SecurityMonitor;
 }
 
 export class SecureShield {
+    readonly monitor?: SecurityMonitor;
     private readonly rateLimiter?: RateLimiter;
     private readonly logger: Logger;
     private readonly headers?: SecurityHeaders;
@@ -101,6 +104,7 @@ export class SecureShield {
         const profileMode = config.profile === 'onboarding' ? 'monitor' : config.profile === 'enforce' ? 'block' : undefined;
         if (profileMode && config.mode && profileMode !== config.mode) throw new Error('Security profile conflicts with mode');
         this.config = { ...config, mode: config.mode ?? profileMode ?? 'block' };
+        this.monitor = config.monitor === true ? new SecurityMonitor() : config.monitor || undefined;
         this.limits = { ...defaultLimits, ...config.inspection };
         for (const value of Object.values(this.limits)) {
             if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid inspection limit');
@@ -151,7 +155,10 @@ export class SecureShield {
 
     private report(event: SecurityEvent): void {
         this.increment(event.action === 'block' ? 'blocked' : 'observedMatches');
-        try { this.config.monitor?.recordThreat(event); } catch { /* telemetry is best effort */ }
+        try {
+            if (event.source === 'request') this.monitor?.recordPolicy(event);
+            else this.monitor?.recordThreat(event);
+        } catch { /* telemetry is best effort */ }
         if (event.action === 'block') this.recordDecision('blocked');
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
         try {
@@ -161,7 +168,7 @@ export class SecureShield {
     }
 
     private recordDecision(outcome: 'allowed' | 'blocked' | 'error'): void {
-        try { this.config.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
+        try { this.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
     }
 
     private classifyField(field: InputField): string | undefined {
@@ -265,6 +272,7 @@ export function secureShield(options?: ShieldOptions): ManagedRequestHandler {
     return Object.assign(shield.middleware(), {
         close: () => shield.close(),
         diagnostics: () => shield.diagnostics(),
+        monitor: shield.monitor,
         assessRequest: (req: Request) => shield.assessRequest(req)
     });
 }
