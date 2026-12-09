@@ -1,8 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
+import { validateHeaderValue } from 'node:http';
 
 export interface SecurityHeadersOptions {
     /** Emit CSP as report-only rather than enforcing it. */
     cspReportOnly?: boolean;
+    /** Respect response security headers already set by upstream application middleware. */
+    preserveExisting?: boolean;
     hsts?: boolean;
     noSniff?: boolean;
     xssFilter?: boolean;
@@ -16,11 +19,13 @@ export interface SecurityHeadersOptions {
 }
 
 export class SecurityHeaders {
-    private options: Required<SecurityHeadersOptions>;
+    private readonly options: Required<SecurityHeadersOptions>;
+    private readonly responseHeaders: ReadonlyArray<readonly [string, string]>;
 
     constructor(options: SecurityHeadersOptions = {}) {
         this.options = {
             cspReportOnly: false,
+            preserveExisting: false,
             hsts: true,
             noSniff: true,
             xssFilter: false,
@@ -29,43 +34,28 @@ export class SecurityHeaders {
             contentSecurityPolicy: true,
             ...options
         };
+        const headers: Array<readonly [string, string]> = [];
+        if (this.options.hsts) headers.push(['Strict-Transport-Security', 'max-age=31536000']);
+        if (this.options.noSniff) headers.push(['X-Content-Type-Options', 'nosniff']);
+        headers.push(['X-XSS-Protection', '0']);
+        if (this.options.frameguard) headers.push(['X-Frame-Options', this.options.frameguard]);
+        headers.push(['Referrer-Policy', this.options.referrerPolicy]);
+        if (this.options.contentSecurityPolicy) {
+            headers.push([this.options.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy', this.getCSP()]);
+        }
+        // Validate static configuration at startup rather than on every request.
+        for (const [name, value] of headers) validateHeaderValue(name, value);
+        this.responseHeaders = headers;
     }
 
     middleware() {
         return (_req: Request, res: Response, next: NextFunction): void => {
-            // HTTP Strict Transport Security
-            if (this.options.hsts) {
-                res.setHeader(
-                    'Strict-Transport-Security',
-                    'max-age=31536000'
-                );
+            for (const [name, value] of this.responseHeaders) {
+                if (this.options.preserveExisting && res.hasHeader(name)) continue;
+                res.setHeader(name, value);
             }
-
-            // Prevent MIME type sniffing
-            if (this.options.noSniff) {
-                res.setHeader('X-Content-Type-Options', 'nosniff');
-            }
-
-            // XSS Protection Header
-            res.setHeader('X-XSS-Protection', '0');
-
-            // Frameguard
-            if (this.options.frameguard) {
-                res.setHeader('X-Frame-Options', this.options.frameguard);
-            }
-
-            // Referrer Policy
-            res.setHeader('Referrer-Policy', this.options.referrerPolicy);
-
-            // Content Security Policy
-            if (this.options.contentSecurityPolicy) {
-                res.setHeader(this.options.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy', this.getCSP());
-            }
-
-            // Remove sensitive headers
             res.removeHeader('X-Powered-By');
             res.removeHeader('Server');
-
             next();
         };
     }
