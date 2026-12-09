@@ -6,7 +6,7 @@ module.exports = {
     '^.+\\.tsx?$': 'ts-jest',
     '^.+\\.m?js$': '<rootDir>/jest.esm-transformer.cjs'
   },
-  transformIgnorePatterns: ['/node_modules/(?!(?:htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities|@exodus/bytes|bcp-47)(?:/|$))'],
+  transformIgnorePatterns: ['/node_modules/(?!(?:htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities|@exodus/bytes|bcp-47|is-alphanumerical|is-alphabetical|is-decimal)(?:/|$))'],
   testRegex: '(/__tests__/.*|(\\.|/)(test|spec))\\.tsx?$',
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   collectCoverage: true,
