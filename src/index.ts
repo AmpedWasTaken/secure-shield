@@ -18,6 +18,10 @@ export interface RequestHandler {
     (req: Request, res: Response, next: NextFunction): Promise<void> | void;
 }
 
+export interface ManagedRequestHandler extends RequestHandler {
+    close(): void;
+}
+
 export interface SecurityEvent {
     action: 'block' | 'monitor';
     category: string;
@@ -44,7 +48,7 @@ export interface ShieldOptions {
     inspection?: Partial<InspectionLimits>;
     logging?: LogOptions;
     crypto?: CryptoOptions;
-    onThreat?: (event: SecurityEvent) => void;
+    onThreat?: (event: SecurityEvent) => void | Promise<void>;
 }
 
 export class SecureShield {
@@ -83,7 +87,10 @@ export class SecureShield {
 
     private report(event: SecurityEvent): void {
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
-        try { this.config.onThreat?.(event); } catch { /* observer must not control requests */ }
+        try {
+            const pending = this.config.onThreat?.(event);
+            if (pending) void Promise.resolve(pending).catch(() => undefined);
+        } catch { /* observer must not control requests */ }
     }
 
     middleware(): RequestHandler {
@@ -93,17 +100,22 @@ export class SecureShield {
                 this.headers?.middleware()(req, res, () => undefined);
                 const rate = this.rateLimiter?.consume(this.rateLimiter.getClientId(req));
                 if (rate && !rate.allowed) {
+                    this.report({ action: 'block', category: 'RATE_LIMIT_EXCEEDED', source: 'request' });
                     res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))));
                     res.status(429).json({ error: 'TOO_MANY_REQUESTS' });
                     return;
                 }
                 const failure = this.validator.validate(req);
                 if (failure) {
+                    this.report({ action: 'block', category: failure.code, source: 'request' });
                     if (failure.allow) res.setHeader('Allow', failure.allow);
                     res.status(failure.status).json({ error: failure.code }); return;
                 }
                 const fields = collectFields(req, this.limits);
-                if (!fields) { res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
+                if (!fields) {
+                    this.report({ action: 'block', category: 'INSPECTION_LIMIT_EXCEEDED', source: 'request' });
+                    res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return;
+                }
                 for (const field of fields) {
                     if (field.key && ['__proto__', 'constructor', 'prototype'].includes(field.value)) {
                         this.report({ action: 'block', category: 'UNSAFE_OBJECT_KEY', source: field.source });
@@ -138,8 +150,10 @@ export class SecureShield {
     close(): void { this.rateLimiter?.destroy(); this.logger.close(); }
 }
 
-export function secureShield(options?: ShieldOptions): RequestHandler {
-    return new SecureShield(options).middleware();
+/** One-call middleware with an explicit lifecycle; existing protection defaults are preserved. */
+export function secureShield(options?: ShieldOptions): ManagedRequestHandler {
+    const shield = new SecureShield(options);
+    return Object.assign(shield.middleware(), { close: () => shield.close() });
 }
 
 export {
