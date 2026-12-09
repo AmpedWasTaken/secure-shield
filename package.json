@@ -52,7 +52,7 @@
     "eslint": "^10.16.0",
     "jest": "^30.5.2",
     "ts-jest": "^29.3.0",
-    "typescript": "^5.8.2"
+    "typescript": "^7.0.2"
   },
   "files": [
     "dist/**/*"
