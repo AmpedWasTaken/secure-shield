@@ -16,12 +16,29 @@ npm install secure-shield
 import { secureShield } from 'secure-shield';
 
 // Register after your existing bounded body parser, before application handlers.
-const protection = secureShield({ mode: 'monitor' });
+const protection = secureShield({ profile: 'onboarding' });
 app.use(protection);
 // Call protection.close() as part of your application's graceful shutdown.
 ```
 
-The functional API uses the same engine as the class below. Monitor mode observes heuristic matches; structural validation, rate limiting, inspection limits and configured security headers still apply. Review these settings and existing CSP before production deployment. No dashboard or cloud service is required. Omit the mode only if you intend to use the existing blocking default.
+The functional API uses the same engine as the class below. Choose an explicit rollout profile:
+
+| Profile | Heuristic detections | Default CSP | Structural checks and rate limits |
+| --- | --- | --- | --- |
+| `onboarding` | Observe | Report-only | Enforced |
+| `enforce` | Block | Enforced | Enforced |
+| Omitted (legacy) | Block unless `mode` is set | Enforced | Enforced |
+
+Explicit header settings replace the onboarding header preset. Other security headers can still affect an application. Existing upstream or application CSP policies remain in force. Onboarding is not a passive-only mode; review rate limits, allowed content types, body parsing and headers before deployment. An explicitly conflicting `mode` and `profile` is rejected. No dashboard or cloud service is required.
+
+### Local diagnostics
+
+```ts
+const status = protection.diagnostics();
+console.info(status.profile, status.controls, status.csp, status.counters);
+```
+
+The snapshot has a versioned schema and contains configuration summaries and aggregate counters, not request payloads, client IDs or credentials. `inspected` counts requests entering enabled middleware; `passed` means forwarded to the next handler, not a successful application response. `blocked` counts policy decisions and `observedMatches` counts monitor-mode detector matches (multiple matches per request are possible). `errors` and `observerErrors` count internal and observer failures respectively. Counters are process-local, reset on restart and do not establish attack impact. The detector label describes configured implementation, not detector accuracy or runtime health. Expose diagnostics only to authorized operators; the package does not create an HTTP diagnostics endpoint.
 
 ## Express — full configuration
 
