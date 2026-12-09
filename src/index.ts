@@ -150,3 +150,6 @@ export {
 export { loadLibinjection } from './engines/injection';
 export type { InjectionEngine } from './engines/injection';
 export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, SecurityHeadersOptions };
+
+export { SafeDatabase } from './runtime/database';
+export type { SqlValue, Statement } from './runtime/database';
