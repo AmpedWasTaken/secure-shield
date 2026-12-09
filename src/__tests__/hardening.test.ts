@@ -7,7 +7,7 @@ function request(overrides: Partial<Request> = {}): Request {
         ...overrides } as Request;
 }
 function response(): Response {
-    return { setHeader: jest.fn(), removeHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    return { setHeader: jest.fn(), hasHeader: jest.fn().mockReturnValue(false), removeHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
 }
 
 describe('production hardening', () => {
@@ -123,6 +123,32 @@ describe('production hardening', () => {
             expect(enforce.diagnostics()).toMatchObject({ profile: 'enforce', mode: 'block', csp: 'enforce' });
             expect(() => secureShield({ profile: 'onboarding', mode: 'block' })).toThrow('Security profile conflicts with mode');
         } finally { onboarding.close(); legacy.close(); enforce.close(); }
+    });
+    it('preserves application-owned security headers during onboarding', async () => {
+        const shield = secureShield({ profile: 'onboarding', rateLimit: false });
+        try {
+            const res = response();
+            (res.hasHeader as jest.Mock).mockImplementation((name: string) => ['X-Frame-Options', 'Content-Security-Policy-Report-Only'].includes(name));
+            const next = jest.fn();
+            await shield(request(), res, next);
+            expect(res.setHeader).not.toHaveBeenCalledWith('X-Frame-Options', expect.anything());
+            expect(res.setHeader).not.toHaveBeenCalledWith('Content-Security-Policy-Report-Only', expect.anything());
+            expect(res.setHeader).toHaveBeenCalledWith('X-Content-Type-Options', 'nosniff');
+            expect(res.removeHeader).toHaveBeenCalledWith('X-Powered-By');
+            expect(next).toHaveBeenCalledWith();
+        } finally { shield.close(); }
+    });
+    it('keeps enforce profile header behavior unless explicitly configured', async () => {
+        const shield = secureShield({ profile: 'enforce', rateLimit: false });
+        try {
+            const res = response();
+            (res.hasHeader as jest.Mock).mockReturnValue(true);
+            await shield(request(), res, jest.fn());
+            expect(res.setHeader).toHaveBeenCalledWith('Content-Security-Policy', expect.any(String));
+        } finally { shield.close(); }
+    });
+    it('validates static header values before accepting requests', () => {
+        expect(() => secureShield({ securityHeaders: { referrerPolicy: 'invalid\nvalue' } })).toThrow();
     });
     it('honors explicitly configured headers in the onboarding profile', () => {
         const shield = secureShield({ profile: 'onboarding', rateLimit: false, securityHeaders: { contentSecurityPolicy: true } });

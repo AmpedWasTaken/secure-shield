@@ -114,7 +114,7 @@ app.use(protection);
 // protection.close() releases resources during shutdown.
 ```
 
-The onboarding profile selects monitor mode and CSP report-only when headers are not explicitly configured. The enforce profile selects blocking mode. Hard request validation and rate limits remain active during onboarding. Asynchronous observer rejections are isolated and counted. Review the [enterprise roadmap](docs/enterprise-roadmap.md) and [upstream research catalog](docs/research-catalog.md) for future plans.
+The onboarding profile selects monitor mode and CSP report-only when headers are not explicitly configured, and preserves security headers already present on the response. Existing enforcing CSP remains untouched. Report-only does not imply CSP reports are collected. The enforce profile selects blocking mode and retains its existing header behavior; applications can explicitly opt into `securityHeaders: { preserveExisting: true }`. Static header values are compiled and validated at initialization. Diagnostics describe configured behavior, not the final headers emitted by the application or its reverse proxy. Hard request validation and rate limits remain active during onboarding. Asynchronous observer rejections are isolated and counted. Review the [enterprise roadmap](docs/enterprise-roadmap.md) and [upstream research catalog](docs/research-catalog.md) for future plans.
 
 ### Read-only request assessment
 
