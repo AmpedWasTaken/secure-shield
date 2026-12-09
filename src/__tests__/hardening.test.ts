@@ -210,6 +210,46 @@ describe('production hardening', () => {
             expect(shield.diagnostics().counters.blocked).toBe(1);
         } finally { shield.close(); }
     });
+    it('bounds pending observer deliveries without changing enforcement', async () => {
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => { finish = resolve; });
+        const onThreat = jest.fn(() => pending);
+        const shield = secureShield({ rateLimit: false, onThreat, observerMaxPending: 2 });
+        try {
+            for (let i = 0; i < 5; i++) {
+                const res = response();
+                await shield(request({ method: 'TRACE' }), res, jest.fn());
+                expect(res.status).toHaveBeenCalledWith(405);
+            }
+            expect(onThreat).toHaveBeenCalledTimes(2);
+            expect(shield.diagnostics().observer).toEqual({ pending: 2, capacity: 2, suppressed: 3 });
+            expect(shield.diagnostics().counters.blocked).toBe(5);
+            finish();
+            await pending;
+            expect(shield.diagnostics().observer.pending).toBe(0);
+            await shield(request({ method: 'TRACE' }), response(), jest.fn());
+            expect(onThreat).toHaveBeenCalledTimes(3);
+        } finally { finish(); shield.close(); }
+    });
+    it('validates observer capacity at construction', () => {
+        for (const observerMaxPending of [0, -1, 257, 1.5, NaN]) {
+            expect(() => secureShield({ observerMaxPending })).toThrow('Invalid observerMaxPending');
+        }
+    });
+    it('keeps observer payloads separate from policy decisions', async () => {
+        const shield = secureShield({
+            rateLimit: false,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false },
+            onThreat: event => { Object.assign(event, { category: 'observer-local-value' }); }
+        });
+        try {
+            const req = request({ body: { message: 'test-detection-marker' } });
+            const res = response();
+            await shield(req, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(shield.assessRequest(req).events[0].category).toBe('SQL_INJECTION');
+        } finally { shield.close(); shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
