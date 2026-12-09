@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { ApplicationMonitor, ApplicationMonitorOptions } from './applicationMonitor';
 
 const categories = ['XSS', 'SQL_INJECTION', 'NOSQL_INJECTION', 'MALICIOUS_PAYLOAD', 'UNSAFE_OBJECT_KEY'] as const;
 const policyCategories = ['RATE_LIMIT_EXCEEDED', 'METHOD_NOT_ALLOWED', 'UNSUPPORTED_MEDIA_TYPE', 'INVALID_CONTENT_LENGTH', 'PAYLOAD_TOO_LARGE', 'INVALID_HOST', 'HOST_NOT_ALLOWED', 'INVALID_CHARACTERS', 'INSPECTION_LIMIT_EXCEEDED'] as const;
@@ -23,6 +24,7 @@ export interface MonitorAlert {
 }
 
 export interface MonitorOptions {
+    application?: ApplicationMonitorOptions;
     maxEvents?: number;
     alertThreshold?: number;
     cooldownMs?: number;
@@ -51,6 +53,7 @@ function escapeHtml(value: string): string {
 
 /** Process-local, bounded telemetry. No request values, addresses, URLs or credentials. */
 export class SecurityMonitor {
+    readonly application: ApplicationMonitor;
     private readonly recent: MonitorEvent[] = [];
     private readonly history = new Map<number, MinuteBucket>();
     private readonly totals = { allowed: 0, blocked: 0, error: 0, findings: 0 };
@@ -71,6 +74,7 @@ export class SecurityMonitor {
     private notifications = { delivered: 0, failed: 0, suppressed: 0 };
 
     constructor(options: MonitorOptions = {}) {
+        this.application = new ApplicationMonitor(options.application);
         this.maxEvents = boundedInteger(options.maxEvents ?? 100, 1, 200);
         this.threshold = boundedInteger(options.alertThreshold ?? 10, 1, 100000);
         this.cooldown = boundedInteger(options.cooldownMs ?? 300000, 1000, 86400000);
@@ -142,6 +146,7 @@ export class SecurityMonitor {
         const minute = this.bucket(Date.now()).minute;
         return {
             scope: 'process-local' as const,
+            application: this.application.snapshot(),
             totals: { ...this.totals },
             categories: { ...this.counts },
             policyCategories: { ...this.policyCounts },
@@ -184,6 +189,11 @@ function renderDashboard(data: ReturnType<SecurityMonitor['snapshot']>): string 
         '<tr><td>' + escapeHtml(name) + '</td><td>' + count + '</td></tr>').join('');
     const policies = Object.entries(data.policyCategories).map(([name, count]) =>
         '<tr><td>' + escapeHtml(name) + '</td><td>' + count + '</td></tr>').join('');
+    const errors = data.application.recentErrors.map(event =>
+        '<tr><td>' + escapeHtml(event.timestamp) + '</td><td>' + escapeHtml(event.id) + '</td><td>' +
+        escapeHtml(event.kind) + '</td><td>' + event.status + '</td></tr>').join('');
+    const logs = data.application.recentLogs.map(event =>
+        '<tr><td>' + escapeHtml(event.timestamp) + '</td><td>' + escapeHtml(event.level) + '</td><td>' + escapeHtml(event.code) + '</td></tr>').join('');
     const events = data.recent.map(event => '<tr><td>' + escapeHtml(event.timestamp) + '</td><td>' +
         escapeHtml(event.category) + '</td><td>' + escapeHtml(event.action) + '</td><td>' +
         escapeHtml(event.source) + '</td></tr>').join('');
@@ -196,5 +206,11 @@ function renderDashboard(data: ReturnType<SecurityMonitor['snapshot']>): string 
         (events || '<tr><td colspan="4">No findings recorded.</td></tr>') +
         '</tbody></table></div><h2>Owner notifications</h2><p>Delivered: ' + data.notifications.delivered + ' · Failed: ' +
         data.notifications.failed + ' · Suppressed: ' + data.notifications.suppressed +
-        '</p><small>Counts represent detector findings and middleware decisions, not confirmed attacks. Data resets on process restart.</small></main></body></html>';
+        '</p><h2>Application errors</h2><p>Total captured: ' + data.application.totalErrors +
+        '</p><div class="scroll"><table><thead><tr><th>UTC time</th><th>Reference</th><th>Kind</th><th>Status</th></tr></thead><tbody>' +
+        (errors || '<tr><td colspan="4">No application errors recorded.</td></tr>') + '</tbody></table></div>' +
+        '<h2>Structured application logs</h2><p>Rejected log events: ' + data.application.droppedLogs +
+        '</p><div class="scroll"><table><thead><tr><th>UTC time</th><th>Level</th><th>Code</th></tr></thead><tbody>' +
+        (logs || '<tr><td colspan="3">No application logs recorded.</td></tr>') + '</tbody></table></div>' +
+        '<small>Counts represent detector findings and middleware decisions, not confirmed attacks. Data resets on process restart.</small></main></body></html>';
 }

@@ -1,4 +1,4 @@
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, ErrorRequestHandler } from 'express';
 import { InjectionEngine, inspectInjection } from './engines/injection';
 import { SecurityMonitor } from './monitor/securityMonitor';
 import { XSSDetector } from './detectors/xss';
@@ -24,6 +24,7 @@ export interface ManagedRequestHandler extends RequestHandler {
     diagnostics(): ShieldDiagnostics;
     assessRequest(req: Request): RequestAssessment;
     readonly monitor?: SecurityMonitor;
+    errorHandler(): ErrorRequestHandler;
 }
 
 export interface SecurityEvent {
@@ -288,6 +289,12 @@ export class SecureShield {
         };
     }
 
+    /** Install last to capture errors before a public error renderer. */
+    errorHandler(): ErrorRequestHandler {
+        if (!this.monitor) throw new Error('Enable monitor: true or provide a SecurityMonitor instance');
+        return this.monitor.application.errorHandler();
+    }
+
     sanitizeInput(input: string | number | boolean | Record<string, unknown>): string { return this.sanitizer.sanitize(input); }
     validateInput(input: string | number | boolean | Record<string, unknown>): boolean { return this.sanitizer.validate(input); }
     encrypt(data: string | Record<string, unknown>): EncryptedData { return this.crypto.encrypt(data); }
@@ -309,6 +316,7 @@ export function secureShield(options?: ShieldOptions): ManagedRequestHandler {
         close: () => shield.close(),
         diagnostics: () => shield.diagnostics(),
         monitor: shield.monitor,
+        errorHandler: () => shield.errorHandler(),
         assessRequest: (req: Request) => shield.assessRequest(req)
     });
 }
@@ -326,3 +334,5 @@ export { SafeDatabase } from './runtime/database';
 export type { SqlValue, Statement } from './runtime/database';
 export { SecurityMonitor } from './monitor/securityMonitor';
 export type { MonitorOptions, MonitorAlert, MonitorEvent } from './monitor/securityMonitor';
+export { ApplicationMonitor } from './monitor/applicationMonitor';
+export type { ApplicationMonitorOptions, ApplicationErrorEvent, ApplicationLogEvent, ApplicationLogLevel } from './monitor/applicationMonitor';
