@@ -8,6 +8,16 @@ An optional local monitor for the Node.js middleware. It tracks middleware decis
 
 ## Enable monitoring
 
+For the simplest setup, use the built-in monitor with default local limits:
+
+```ts
+const protection = secureShield({ profile: 'onboarding', monitor: true });
+app.use(protection);
+// Read protection.monitor?.snapshot() in trusted server code.
+```
+
+Import `secureShield` from the package and mount after bounded parsing. No HTTP endpoint or outbound notification transport is created automatically. For custom limits or notifications, use an explicit monitor instance:
+
 ```ts
 import { SecurityMonitor, SecureShield } from 'secure-shield';
 
@@ -38,7 +48,7 @@ app.get('/admin/security/data', monitor.dashboard(isAuthorizedAdmin, 'json'));
 
 Here, isAuthorizedAdmin is your own trusted authentication and authorization function. Do not mount these routes on an unauthenticated public interface. Responses are marked no-store. The HTML dashboard is server-rendered, with no external scripts, fonts or third-party assets. Reload it to refresh the figures.
 
-The snapshot includes lifetime middleware decision counts (allowed, blocked, errors), detector category totals, 60 one-minute buckets, recent findings and delivery counters. A decision is not the eventual HTTP response: allowed means the request was passed onward by Secure Shield. Findings are not confirmed attacks, and a request may contain multiple findings in monitor mode. Rate limits and validation errors count as blocked decisions, not necessarily injection findings.
+The snapshot includes lifetime middleware decision counts (allowed, blocked, errors), detector category totals, 60 one-minute buckets, recent findings and delivery counters. A decision is not the eventual HTTP response: allowed means the request was passed onward by Secure Shield. Findings are not confirmed attacks, and a request may contain multiple findings in monitor mode. Rate limits, request validation and inspection-budget rejections are listed separately in `policyCategories` and recent security events. They count as blocked decisions, not detector findings, and do not trigger detector-finding notification thresholds. The bounded recent history is shared by both event types.
 
 ## Owner notifications
 
