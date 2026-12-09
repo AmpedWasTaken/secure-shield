@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { createRequire } from 'node:module';
 
 export interface InjectionEngine {
     sqli(input: string): boolean;
@@ -19,8 +20,7 @@ export function checkedResult(result: unknown): boolean {
 /** Load only an administrator-configured local addon. Never use a request value as a path. */
 export function loadLibinjection(addonPath: string): InjectionEngine {
     if (!isAbsolute(addonPath)) throw new Error('Absolute native addon path required');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const binding = require(addonPath) as NativeBinding;
+    const binding = createRequire(__filename)(addonPath) as NativeBinding;
     if (typeof binding.sqli !== 'function' || typeof binding.xss !== 'function') {
         throw new Error('Invalid libinjection addon');
     }
