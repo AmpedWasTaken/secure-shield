@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { SecureShield, RateLimiter, CryptoUtils } from '../index';
+import { SecureShield, RateLimiter, CryptoUtils, secureShield } from '../index';
 
 function request(overrides: Partial<Request> = {}): Request {
     return { method: 'GET', url: '/', ip: '192.0.2.1', headers: {},
@@ -63,6 +63,51 @@ describe('production hardening', () => {
             await shield.middleware()(request({ query: { q: '<script>example()</script>' } }), res, jest.fn());
             expect(res.status).toHaveBeenCalledWith(403);
         } finally { shield.close(); }
+    });
+    it('exposes shutdown on the one-call middleware and reports request validation blocks', async () => {
+        const onThreat = jest.fn();
+        const middleware = secureShield({ rateLimit: false, onThreat });
+        try {
+            const res = response();
+            const next = jest.fn();
+            await middleware(request({ method: 'TRACE' }), res, next);
+            expect(res.status).toHaveBeenCalledWith(405);
+            expect(onThreat).toHaveBeenCalledWith({ action: 'block', category: 'METHOD_NOT_ALLOWED', source: 'request' });
+            expect(next).not.toHaveBeenCalled();
+        } finally { middleware.close(); }
+    });
+    it('reports rate limit blocks without emitting client identifiers', async () => {
+        const onThreat = jest.fn();
+        const middleware = secureShield({ rateLimit: { maxRequests: 1 }, onThreat });
+        try {
+            await middleware(request(), response(), jest.fn());
+            const res = response();
+            await middleware(request(), res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(429);
+            expect(onThreat).toHaveBeenCalledWith({ action: 'block', category: 'RATE_LIMIT_EXCEEDED', source: 'request' });
+        } finally { middleware.close(); }
+    });
+    it('reports inspection budget failures in monitor mode', async () => {
+        const onThreat = jest.fn();
+        const middleware = secureShield({ mode: 'monitor', rateLimit: false, inspection: { maxDepth: 2 }, onThreat });
+        try {
+            const res = response();
+            await middleware(request({ body: { a: { b: { c: 'value' } } } }), res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(413);
+            expect(onThreat).toHaveBeenCalledWith({ action: 'block', category: 'INSPECTION_LIMIT_EXCEEDED', source: 'request' });
+        } finally { middleware.close(); }
+    });
+    it('isolates rejected asynchronous event callbacks from requests', async () => {
+        const onThreat = jest.fn(async () => { throw new Error('observer offline'); });
+        const middleware = secureShield({ rateLimit: false, onThreat });
+        try {
+            const res = response();
+            const next = jest.fn();
+            await middleware(request({ method: 'TRACE' }), res, next);
+            expect(res.status).toHaveBeenCalledWith(405);
+            expect(next).not.toHaveBeenCalled();
+            expect(onThreat).toHaveBeenCalledTimes(1);
+        } finally { middleware.close(); }
     });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
