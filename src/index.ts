@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { InjectionEngine, inspectInjection } from './engines/injection';
+import { SecurityMonitor } from './monitor/securityMonitor';
 import { XSSDetector } from './detectors/xss';
 import { SQLInjectionDetector } from './detectors/sqlInjection';
 import { NoSQLInjectionDetector } from './detectors/noSqlInjection';
@@ -45,6 +46,7 @@ export interface ShieldOptions {
     logging?: LogOptions;
     crypto?: CryptoOptions;
     onThreat?: (event: SecurityEvent) => void;
+    monitor?: SecurityMonitor;
 }
 
 export class SecureShield {
@@ -82,6 +84,7 @@ export class SecureShield {
     }
 
     private report(event: SecurityEvent): void {
+        try { this.config.monitor?.recordThreat(event); } catch { /* telemetry is best effort */ }
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
         try { this.config.onThreat?.(event); } catch { /* observer must not control requests */ }
     }
@@ -89,24 +92,30 @@ export class SecureShield {
     middleware(): RequestHandler {
         return async (req, res, next) => {
             if (this.config.enabled === false) { next(); return; }
+            const record = (outcome: 'allowed' | 'blocked' | 'error') => {
+                try { this.config.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
+            };
             try {
                 this.headers?.middleware()(req, res, () => undefined);
                 const rate = this.rateLimiter?.consume(this.rateLimiter.getClientId(req));
                 if (rate && !rate.allowed) {
                     res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))));
+                    record('blocked');
                     res.status(429).json({ error: 'TOO_MANY_REQUESTS' });
                     return;
                 }
                 const failure = this.validator.validate(req);
                 if (failure) {
                     if (failure.allow) res.setHeader('Allow', failure.allow);
+                    record('blocked');
                     res.status(failure.status).json({ error: failure.code }); return;
                 }
                 const fields = collectFields(req, this.limits);
-                if (!fields) { res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
+                if (!fields) { record('blocked'); res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
                 for (const field of fields) {
                     if (field.key && ['__proto__', 'constructor', 'prototype'].includes(field.value)) {
                         this.report({ action: 'block', category: 'UNSAFE_OBJECT_KEY', source: field.source });
+                        record('blocked');
                         res.status(400).json({ error: 'INVALID_REQUEST' });
                         return;
                     }
@@ -119,13 +128,15 @@ export class SecureShield {
                     if (category) {
                         const action = this.config.mode === 'monitor' ? 'monitor' : 'block';
                         this.report({ action, category, source: field.source });
-                        if (action === 'block') { res.status(403).json({ error: 'SECURITY_THREAT_DETECTED' }); return; }
+                        if (action === 'block') { record('blocked'); res.status(403).json({ error: 'SECURITY_THREAT_DETECTED' }); return; }
                     }
                 }
             } catch (error) {
+                record('error');
                 next(error);
                 return;
             }
+            record('allowed');
             next();
         };
     }
@@ -150,3 +161,9 @@ export {
 export { loadLibinjection } from './engines/injection';
 export type { InjectionEngine } from './engines/injection';
 export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, SecurityHeadersOptions };
+
+export { SafeDatabase } from './runtime/database';
+export type { SqlValue, Statement } from './runtime/database';
+
+export { SecurityMonitor } from './monitor/securityMonitor';
+export type { MonitorOptions, MonitorAlert, MonitorEvent } from './monitor/securityMonitor';
