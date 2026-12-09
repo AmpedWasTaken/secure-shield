@@ -25,3 +25,6 @@ jobs:
         run: node native/smoke-node.cjs "$RUNNER_TEMP/shield-native/shield-injection.node"
       - name: PHP integration
         run: php -d ffi.enable=1 packages/php/smoke.php "$RUNNER_TEMP/shield-native/libshield-injection.so"
+
+      - name: PHP database integration
+        run: php packages/php/database-smoke.php

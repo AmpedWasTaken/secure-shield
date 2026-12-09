@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { InjectionEngine, inspectInjection } from './engines/injection';
+import { SecurityMonitor } from './monitor/securityMonitor';
 import { XSSDetector } from './detectors/xss';
 import { SQLInjectionDetector } from './detectors/sqlInjection';
 import { NoSQLInjectionDetector } from './detectors/noSqlInjection';
@@ -67,6 +68,7 @@ export interface ShieldOptions {
     logging?: LogOptions;
     crypto?: CryptoOptions;
     onThreat?: (event: SecurityEvent) => void | Promise<void>;
+    monitor?: SecurityMonitor;
 }
 
 export class SecureShield {
@@ -141,11 +143,17 @@ export class SecureShield {
 
     private report(event: SecurityEvent): void {
         this.increment(event.action === 'block' ? 'blocked' : 'observedMatches');
+        try { this.config.monitor?.recordThreat(event); } catch { /* telemetry is best effort */ }
+        if (event.action === 'block') this.recordDecision('blocked');
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
         try {
             const pending = this.config.onThreat?.(event);
             if (pending) void Promise.resolve(pending).catch(() => this.increment('observerErrors'));
         } catch { this.increment('observerErrors'); }
+    }
+
+    private recordDecision(outcome: 'allowed' | 'blocked' | 'error'): void {
+        try { this.config.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
     }
 
     middleware(): RequestHandler {
@@ -192,10 +200,12 @@ export class SecureShield {
                 }
             } catch (error) {
                 this.increment('errors');
+                this.recordDecision('error');
                 next(error);
                 return;
             }
             this.increment('passed');
+            this.recordDecision('allowed');
             next();
         };
     }
@@ -225,3 +235,8 @@ export {
 export { loadLibinjection } from './engines/injection';
 export type { InjectionEngine } from './engines/injection';
 export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, SecurityHeadersOptions };
+
+export { SafeDatabase } from './runtime/database';
+export type { SqlValue, Statement } from './runtime/database';
+export { SecurityMonitor } from './monitor/securityMonitor';
+export type { MonitorOptions, MonitorAlert, MonitorEvent } from './monitor/securityMonitor';
