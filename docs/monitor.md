@@ -8,6 +8,16 @@ An optional local monitor for the Node.js middleware. It tracks middleware decis
 
 ## Enable monitoring
 
+For the simplest setup, use the built-in monitor with default local limits:
+
+```ts
+const protection = secureShield({ profile: 'onboarding', monitor: true });
+app.use(protection);
+// Read protection.monitor?.snapshot() in trusted server code.
+```
+
+Import `secureShield` from the package and mount after bounded parsing. No HTTP endpoint or outbound notification transport is created automatically. For custom limits or notifications, use an explicit monitor instance:
+
 ```ts
 import { SecurityMonitor, SecureShield } from 'secure-shield';
 
@@ -38,7 +48,7 @@ app.get('/admin/security/data', monitor.dashboard(isAuthorizedAdmin, 'json'));
 
 Here, isAuthorizedAdmin is your own trusted authentication and authorization function. Do not mount these routes on an unauthenticated public interface. Responses are marked no-store. The HTML dashboard is server-rendered, with no external scripts, fonts or third-party assets. Reload it to refresh the figures.
 
-The snapshot includes lifetime middleware decision counts (allowed, blocked, errors), detector category totals, 60 one-minute buckets, recent findings and delivery counters. A decision is not the eventual HTTP response: allowed means the request was passed onward by Secure Shield. Findings are not confirmed attacks, and a request may contain multiple findings in monitor mode. Rate limits and validation errors count as blocked decisions, not necessarily injection findings.
+The snapshot includes lifetime middleware decision counts (allowed, blocked, errors), detector category totals, 60 one-minute buckets, recent findings and delivery counters. A decision is not the eventual HTTP response: allowed means the request was passed onward by Secure Shield. Findings are not confirmed attacks, and a request may contain multiple findings in monitor mode. Rate limits, request validation and inspection-budget rejections are listed separately in `policyCategories` and recent security events. They count as blocked decisions, not detector findings, and do not trigger detector-finding notification thresholds. The bounded recent history is shared by both event types.
 
 ## Owner notifications
 
@@ -107,6 +117,12 @@ const monitor = new SecurityMonitor({
 ```
 
 The example requires application-owned SMTP configuration and is not a built-in mailer. A successful callback means the transport accepted the notification, not that the recipient received it. Avoid putting raw requests or secrets in messages.
+
+## Middleware observer delivery
+
+The separate middleware `onThreat` callback accepts a synchronous or asynchronous function. At most 32 callback promises are outstanding by default; configure `observerMaxPending` between 1 and 256 if needed. When capacity is exhausted, additional callback deliveries are skipped and counted in `protection.diagnostics().observer.suppressed`. Local enforcement and the local monitor are unaffected. The diagnostic snapshot also exposes the current pending count and configured capacity.
+
+The callback receives a detached event object. Callback failures are counted in `counters.observerErrors`. There is no retry queue. Implement bounded transport timeouts; a callback that never settles occupies its slot. Synchronous callback work still runs on the request thread, so keep it small. Shut down the middleware after the HTTP server stops accepting requests; `close()` stops new callback deliveries but does not cancel already running callbacks.
 
 ## Storage and privacy
 

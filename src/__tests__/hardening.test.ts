@@ -152,6 +152,104 @@ describe('production hardening', () => {
             expect(shield.diagnostics()).toMatchObject({ enabled: false, csp: 'off', controls: { sql: false, xss: false, noSql: false, payload: false, rateLimit: false, securityHeaders: false }, counters: { inspected: 0 } });
         } finally { shield.close(); }
     });
+    it('shares detector decisions between assessment and middleware without telemetry side effects', async () => {
+        const onThreat = jest.fn();
+        const shield = secureShield({
+            profile: 'enforce', rateLimit: false, onThreat,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false }
+        });
+        try {
+            const req = request({ body: { message: 'test-detection-marker' } });
+            const assessment = shield.assessRequest(req);
+            expect(assessment).toEqual({ allowed: false, status: 403, events: [{ action: 'block', category: 'SQL_INJECTION', source: 'body' }] });
+            expect(shield.diagnostics().counters.inspected).toBe(0);
+            expect(onThreat).not.toHaveBeenCalled();
+            const res = response();
+            await shield(req, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(assessment.status);
+            expect(onThreat).toHaveBeenCalledWith(assessment.events[0]);
+        } finally { shield.close(); }
+    });
+    it('deduplicates monitored findings within a single request but not across requests', async () => {
+        const onThreat = jest.fn();
+        const shield = secureShield({
+            profile: 'onboarding', rateLimit: false, onThreat,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false }
+        });
+        try {
+            const req = request({ body: { a: 'test-detection-marker', b: 'test-detection-marker' }, query: { c: 'test-detection-marker' } });
+            const result = shield.assessRequest(req);
+            expect(result.allowed).toBe(true);
+            expect(result.events).toHaveLength(2);
+            expect(result.events.map(event => event.source).sort()).toEqual(['body', 'query']);
+            await shield(req, response(), jest.fn());
+            await shield(req, response(), jest.fn());
+            expect(onThreat).toHaveBeenCalledTimes(4);
+            expect(shield.diagnostics().counters.observedMatches).toBe(4);
+        } finally { shield.close(); }
+    });
+    it('reports structural assessment failures even in onboarding mode', () => {
+        const shield = secureShield({ profile: 'onboarding', rateLimit: false });
+        try {
+            expect(shield.assessRequest(request({ method: 'TRACE' }))).toEqual({
+                allowed: false, status: 405, events: [{ action: 'block', category: 'METHOD_NOT_ALLOWED', source: 'request' }]
+            });
+            expect(shield.diagnostics().counters.blocked).toBe(0);
+        } finally { shield.close(); }
+    });
+    it('supports a one-option monitor and records policy blocks consistently', async () => {
+        const shield = secureShield({ monitor: true, rateLimit: { maxRequests: 1 } });
+        try {
+            expect(shield.monitor).toBeDefined();
+            await shield(request(), response(), jest.fn());
+            const res = response();
+            await shield(request(), res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(429);
+            expect(shield.monitor?.snapshot().totals).toEqual({ allowed: 1, blocked: 1, error: 0, findings: 0 });
+            expect(shield.monitor?.snapshot().policyCategories.RATE_LIMIT_EXCEEDED).toBe(1);
+            expect(shield.diagnostics().counters.blocked).toBe(1);
+        } finally { shield.close(); }
+    });
+    it('bounds pending observer deliveries without changing enforcement', async () => {
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => { finish = resolve; });
+        const onThreat = jest.fn(() => pending);
+        const shield = secureShield({ rateLimit: false, onThreat, observerMaxPending: 2 });
+        try {
+            for (let i = 0; i < 5; i++) {
+                const res = response();
+                await shield(request({ method: 'TRACE' }), res, jest.fn());
+                expect(res.status).toHaveBeenCalledWith(405);
+            }
+            expect(onThreat).toHaveBeenCalledTimes(2);
+            expect(shield.diagnostics().observer).toEqual({ pending: 2, capacity: 2, suppressed: 3 });
+            expect(shield.diagnostics().counters.blocked).toBe(5);
+            finish();
+            await pending;
+            expect(shield.diagnostics().observer.pending).toBe(0);
+            await shield(request({ method: 'TRACE' }), response(), jest.fn());
+            expect(onThreat).toHaveBeenCalledTimes(3);
+        } finally { finish(); shield.close(); }
+    });
+    it('validates observer capacity at construction', () => {
+        for (const observerMaxPending of [0, -1, 257, 1.5, NaN]) {
+            expect(() => secureShield({ observerMaxPending })).toThrow('Invalid observerMaxPending');
+        }
+    });
+    it('keeps observer payloads separate from policy decisions', async () => {
+        const shield = secureShield({
+            rateLimit: false,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false },
+            onThreat: event => { Object.assign(event, { category: 'observer-local-value' }); }
+        });
+        try {
+            const req = request({ body: { message: 'test-detection-marker' } });
+            const res = response();
+            await shield(req, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(shield.assessRequest(req).events[0].category).toBe('SQL_INJECTION');
+        } finally { shield.close(); shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
