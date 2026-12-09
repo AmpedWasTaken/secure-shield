@@ -125,7 +125,7 @@ export class SecureShield {
         this.validator = new RequestValidator(config.requestValidation);
         this.crypto = new CryptoUtils(config.crypto);
         const headers: ShieldOptions['securityHeaders'] = config.profile === 'onboarding' && config.securityHeaders === undefined
-            ? { cspReportOnly: true }
+            ? { cspReportOnly: true, preserveExisting: true }
             : config.securityHeaders;
         if (headers !== false && headers?.enabled !== false) this.headers = new SecurityHeaders(headers);
         this.csp = !this.headers || headers === false || headers?.contentSecurityPolicy === false ? 'off' : headers?.cspReportOnly ? 'report-only' : 'enforce';
