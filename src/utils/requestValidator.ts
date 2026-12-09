@@ -11,8 +11,23 @@ export interface RequestValidatorOptions {
 
 export interface ValidationFailure { status: number; code: string; allow?: string }
 
+function normalizeList(values: string[], normalize: (value: string) => string, valid: (value: string) => boolean, name: string): string[] {
+    if (!Array.isArray(values)) throw new TypeError('Invalid ' + name);
+    const result = Array.from(values, value => {
+        if (typeof value !== 'string') throw new TypeError('Invalid ' + name);
+        const normalized = normalize(value);
+        if (!valid(normalized)) throw new TypeError('Invalid ' + name);
+        return normalized;
+    });
+    return Array.from(new Set(result));
+}
+
 export class RequestValidator {
     private readonly options: Required<RequestValidatorOptions>;
+    private readonly methods: ReadonlySet<string>;
+    private readonly contentTypes: ReadonlySet<string>;
+    private readonly hosts: ReadonlySet<string>;
+    private readonly allowHeader: string;
 
     constructor(options: RequestValidatorOptions = {}) {
         this.options = {
@@ -25,13 +40,24 @@ export class RequestValidator {
             ...options
         };
         if (!Number.isSafeInteger(this.options.maxBodySize) || this.options.maxBodySize < 1) throw new RangeError('Invalid maxBodySize');
+        if (typeof this.options.validateContentLength !== 'boolean' || typeof this.options.validateHost !== 'boolean') {
+            throw new TypeError('Invalid request validation flags');
+        }
+        const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+        this.methods = new Set(normalizeList(this.options.allowedMethods, value => value.trim().toUpperCase(), value => token.test(value), 'allowedMethods'));
+        this.contentTypes = new Set(normalizeList(this.options.allowedContentTypes, value => value.trim().toLowerCase(), value => {
+            const parts = value.split('/');
+            return parts.length === 2 && parts.every(part => token.test(part) && !part.includes('*'));
+        }, 'allowedContentTypes'));
+        this.hosts = new Set(normalizeList(this.options.allowedHosts, value => value.trim().toLowerCase(), value => value.length > 0 && !/[\s/@\\]/.test(value), 'allowedHosts'));
+        this.allowHeader = Array.from(this.methods).join(', ');
     }
 
     validate(req: Request): ValidationFailure | undefined {
         const { options } = this;
-        if (!options.allowedMethods.includes(req.method)) return { status: 405, code: 'METHOD_NOT_ALLOWED', allow: options.allowedMethods.join(', ') };
+        if (!this.methods.has(req.method)) return { status: 405, code: 'METHOD_NOT_ALLOWED', allow: this.allowHeader };
         const contentType = req.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-        if (contentType && !options.allowedContentTypes.includes(contentType)) return { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' };
+        if (contentType && !this.contentTypes.has(contentType)) return { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' };
         if (options.validateContentLength) {
             const length = req.get('content-length');
             if (length !== undefined) {
@@ -41,7 +67,7 @@ export class RequestValidator {
         }
         const host = req.get('host') || '';
         if (options.validateHost && (!host || /[\s/@\\]/.test(host))) return { status: 400, code: 'INVALID_HOST' };
-        if (options.allowedHosts.length && !options.allowedHosts.some(value => value.toLowerCase() === host.toLowerCase())) return { status: 400, code: 'HOST_NOT_ALLOWED' };
+        if (this.hosts.size && !this.hosts.has(host.toLowerCase())) return { status: 400, code: 'HOST_NOT_ALLOWED' };
         // eslint-disable-next-line no-control-regex
         if (/[\x00-\x1f\x7f]/.test(req.url || '') || /[\x00-\x1f\x7f]/.test(host)) return { status: 400, code: 'INVALID_CHARACTERS' };
         return undefined;

@@ -295,6 +295,12 @@ const shield = new SecureShield({
 | `onThreat` | Receive category, action and source without raw payload |
 | `monitor` | Optional local SecurityMonitor instance |
 
+### Request policy configuration
+
+Allowed methods, content types and hosts are normalized and copied at initialization. Methods are trimmed and uppercased; media types and hosts are trimmed and lowercased. Duplicate entries are removed. Media types and hosts are exact matches (no wildcard expansion); configure additional application-specific types explicitly. Invalid list entries and validation flags fail at startup. Changing the original configuration arrays after installation does not change the live policy.
+
+The body-size setting checks declared Content-Length only; continue to enforce actual byte limits at the parser and ingress.
+
 ### Request outcomes
 
 | Status | Meaning |
