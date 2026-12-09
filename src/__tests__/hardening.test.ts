@@ -109,6 +109,49 @@ describe('production hardening', () => {
             expect(onThreat).toHaveBeenCalledTimes(1);
         } finally { middleware.close(); }
     });
+    it('offers an explicit onboarding profile without changing legacy defaults', async () => {
+        const onboarding = secureShield({ profile: 'onboarding', rateLimit: false });
+        const legacy = secureShield({ rateLimit: false });
+        const enforce = secureShield({ profile: 'enforce', rateLimit: false });
+        try {
+            const res = response();
+            await onboarding(request(), res, jest.fn());
+            expect(res.setHeader).toHaveBeenCalledWith('Content-Security-Policy-Report-Only', expect.any(String));
+            expect(res.setHeader).not.toHaveBeenCalledWith('Content-Security-Policy', expect.any(String));
+            expect(onboarding.diagnostics()).toMatchObject({ profile: 'onboarding', mode: 'monitor', csp: 'report-only' });
+            expect(legacy.diagnostics()).toMatchObject({ profile: 'legacy', mode: 'block', csp: 'enforce' });
+            expect(enforce.diagnostics()).toMatchObject({ profile: 'enforce', mode: 'block', csp: 'enforce' });
+            expect(() => secureShield({ profile: 'onboarding', mode: 'block' })).toThrow('Security profile conflicts with mode');
+        } finally { onboarding.close(); legacy.close(); enforce.close(); }
+    });
+    it('honors explicitly configured headers in the onboarding profile', () => {
+        const shield = secureShield({ profile: 'onboarding', rateLimit: false, securityHeaders: { contentSecurityPolicy: true } });
+        try {
+            expect(shield.diagnostics().csp).toBe('enforce');
+        } finally { shield.close(); }
+    });
+    it('provides independent, privacy-minimal diagnostic snapshots', async () => {
+        const shield = secureShield({ profile: 'onboarding', rateLimit: false, onThreat: () => { throw new Error('private observer error'); } });
+        try {
+            await shield(request({ body: { message: 'private-value' } }), response(), jest.fn());
+            await shield(request({ method: 'TRACE' }), response(), jest.fn());
+            const snapshot = shield.diagnostics();
+            expect(snapshot.counters).toEqual({ inspected: 2, passed: 1, blocked: 1, observedMatches: 0, errors: 0, observerErrors: 1 });
+            expect(snapshot.controls.rateLimit).toBe(false);
+            expect(JSON.stringify(snapshot)).not.toContain('private');
+            snapshot.counters.blocked = 99;
+            snapshot.inspection.maxNodes = 1;
+            expect(shield.diagnostics().counters.blocked).toBe(1);
+            expect(shield.diagnostics().inspection.maxNodes).not.toBe(1);
+        } finally { shield.close(); }
+    });
+    it('reports disabled protection accurately without counting bypassed requests', async () => {
+        const shield = secureShield({ enabled: false });
+        try {
+            await shield(request(), response(), jest.fn());
+            expect(shield.diagnostics()).toMatchObject({ enabled: false, csp: 'off', controls: { sql: false, xss: false, noSql: false, payload: false, rateLimit: false, securityHeaders: false }, counters: { inspected: 0 } });
+        } finally { shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
