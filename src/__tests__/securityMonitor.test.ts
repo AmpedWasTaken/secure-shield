@@ -45,6 +45,22 @@ describe('SecurityMonitor', () => {
         expect(monitor.snapshot().totals.findings).toBe(0);
     });
 
+    test('records structural policy rejections separately without triggering detector alerts', () => {
+        const notify = jest.fn();
+        const monitor = new SecurityMonitor({ maxEvents: 2, alertThreshold: 1, notify });
+        monitor.recordPolicy({ action: 'block', category: 'RATE_LIMIT_EXCEEDED', source: 'request' });
+        monitor.recordPolicy({ action: 'block', category: 'METHOD_NOT_ALLOWED', source: 'request' });
+        monitor.recordPolicy({ action: 'block', category: 'RATE_LIMIT_EXCEEDED', source: 'request' });
+        monitor.recordPolicy({ action: 'block', category: 'unrecognized', source: 'request' });
+        const snapshot = monitor.snapshot();
+        expect(snapshot.policyCategories.RATE_LIMIT_EXCEEDED).toBe(2);
+        expect(snapshot.policyCategories.METHOD_NOT_ALLOWED).toBe(1);
+        expect(snapshot.totals.findings).toBe(0);
+        expect(snapshot.recent).toHaveLength(2);
+        expect(snapshot.recent[0].category).toBe('RATE_LIMIT_EXCEEDED');
+        expect(notify).not.toHaveBeenCalled();
+    });
+
     test('requires an authorization callback', () => {
         const monitor = new SecurityMonitor();
         expect(() => monitor.dashboard(undefined as never)).toThrow('authorization');
