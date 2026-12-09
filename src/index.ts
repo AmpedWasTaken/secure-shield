@@ -38,6 +38,7 @@ export interface ShieldDiagnostics {
     mode: 'monitor' | 'block';
     runtime: string;
     detector: 'heuristic' | 'custom';
+    csp: 'off' | 'report-only' | 'enforce';
     controls: { sql: boolean; xss: boolean; noSql: boolean; payload: boolean; rateLimit: boolean; securityHeaders: boolean };
     inspection: InspectionLimits;
     counters: { inspected: number; passed: number; blocked: number; observedMatches: number; errors: number; observerErrors: number };
@@ -72,6 +73,7 @@ export class SecureShield {
     private readonly rateLimiter?: RateLimiter;
     private readonly logger: Logger;
     private readonly headers?: SecurityHeaders;
+    private readonly csp: ShieldDiagnostics['csp'];
     private readonly validator: RequestValidator;
     private readonly sanitizer = new DefaultInputSanitizer();
     private readonly crypto: CryptoUtils;
@@ -103,6 +105,7 @@ export class SecureShield {
             ? { cspReportOnly: true }
             : config.securityHeaders;
         if (headers !== false && headers?.enabled !== false) this.headers = new SecurityHeaders(headers);
+        this.csp = !this.headers || headers === false || headers?.contentSecurityPolicy === false ? 'off' : headers?.cspReportOnly ? 'report-only' : 'enforce';
         const rate = config.rateLimit ?? config.rateLimiting;
         if (rate !== false && (rate as { enabled?: boolean } | undefined)?.enabled !== false) this.rateLimiter = new RateLimiter(rate);
         this.logger = new Logger({ enabled: false, ...config.logging });
@@ -122,6 +125,7 @@ export class SecureShield {
             mode: this.config.mode ?? 'block',
             runtime: process.version,
             detector: this.config.injectionEngine ? 'custom' : 'heuristic',
+            csp: enabled ? this.csp : 'off',
             controls: {
                 sql: enabled && this.config.sqlProtection !== false,
                 xss: enabled && this.config.xssProtection !== false,
