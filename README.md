@@ -303,10 +303,23 @@ const shield = new SecureShield({
 
 ## Development
 
+Try the included local Express example without a separate database, package installation or test application:
+
+```bash
+npm ci
+npm run build
+npm run example
+```
+
+Open `http://127.0.0.1:3000/health`. The example binds to loopback and imports the current local build. It is not a production deployment template.
+
+### Validation
+
 ```bash
 npm ci
 npm run build
 npm test
+npm run test:smoke
 npm run lint
 npm pack --dry-run
 ```
