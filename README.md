@@ -116,6 +116,12 @@ app.use(protection);
 
 The onboarding profile selects monitor mode and CSP report-only when headers are not explicitly configured. The enforce profile selects blocking mode. Hard request validation and rate limits remain active during onboarding. Asynchronous observer rejections are isolated and counted. Review the [enterprise roadmap](docs/enterprise-roadmap.md) and [upstream research catalog](docs/research-catalog.md) for future plans.
 
+### Read-only request assessment
+
+The middleware and `assessRequest(req)` share the same parsed-input inspection pipeline. Assessment returns an allow/block decision, a status for rejections and redacted events. It does not apply rate limits or headers, update counters, or call observers. Use it for controlled integration testing; it is not a substitute for installing the middleware and must not be exposed as an unauthenticated endpoint. The older `checkRequest()` method checks only structural validity and inspection limits.
+
+Monitor-mode events are deduplicated by detection category and input source within each request. Events remain separate across requests. This reduces repeated reports without disabling field inspection. Detector errors propagate rather than being reported as safe input.
+
 ## Native SQL injection and XSS detection
 
 The experimental engine integrates the original C implementation of libinjection using a small shared ABI. Node.js loads a Node-API addon and PHP uses a local shared library.
