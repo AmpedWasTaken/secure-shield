@@ -13,7 +13,7 @@ export interface ValidationFailure { status: number; code: string; allow?: strin
 
 function normalizeList(values: string[], normalize: (value: string) => string, valid: (value: string) => boolean, name: string): string[] {
     if (!Array.isArray(values)) throw new TypeError('Invalid ' + name);
-    const result = values.map(value => {
+    const result = Array.from(values, value => {
         if (typeof value !== 'string') throw new TypeError('Invalid ' + name);
         const normalized = normalize(value);
         if (!valid(normalized)) throw new TypeError('Invalid ' + name);
