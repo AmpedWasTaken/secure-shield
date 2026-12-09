@@ -20,9 +20,11 @@ One installation and one application-level registration should be enough to star
 - [x] Report request validation, inspection-budget and rate-limit blocks through the existing privacy-minimal observer.
 - [x] Isolate rejected asynchronous observer callbacks from request execution.
 - [x] Add regression tests for these changes (CI verification pending).
-- [ ] Define a compatibility-first onboarding profile and explicit enforce profile; preserve legacy defaults for existing calls.
-- [ ] Add read-only installation diagnostics: supported runtime, parsed body availability, detector identity, header configuration, enabled controls, and local limits.
-- [ ] Add a versioned event schema and bounded aggregate counters; no raw request content or credentials.
+- [x] Add an explicit onboarding profile (heuristic monitor and default report-only CSP) and enforce profile; preserve legacy defaults for existing calls. Structural controls remain enforced.
+- [x] Add local read-only diagnostics: runtime version, configured detector kind, effective CSP, enabled controls, inspection limits and aggregate counters.
+- [ ] Add non-invasive parser availability and supported runtime checks; current diagnostics are a configuration snapshot, not an integration health check.
+- [x] Add a versioned diagnostics schema and fixed-size aggregate counters without request content or credentials.
+- [ ] Define a separate versioned event schema for optional external export.
 - [ ] Document parser order, proxy trust, uploads, webhooks, CSP integration, route parameter limitations, and shutdown.
 - [ ] Require passing build, lint, test and package-install smoke tests before release.
 
