@@ -51,6 +51,7 @@ export interface ShieldDiagnostics {
     csp: 'off' | 'report-only' | 'enforce';
     controls: { sql: boolean; xss: boolean; noSql: boolean; payload: boolean; rateLimit: boolean; securityHeaders: boolean };
     inspection: InspectionLimits;
+    observer: { pending: number; capacity: number; suppressed: number };
     counters: { inspected: number; passed: number; blocked: number; observedMatches: number; errors: number; observerErrors: number };
 }
 
@@ -77,6 +78,8 @@ export interface ShieldOptions {
     logging?: LogOptions;
     crypto?: CryptoOptions;
     onThreat?: (event: SecurityEvent) => void | Promise<void>;
+    /** Maximum simultaneous observer deliveries; excess notifications are counted and skipped. */
+    observerMaxPending?: number;
     /** Enable a default local monitor or supply an explicitly configured instance. */
     monitor?: boolean | SecurityMonitor;
 }
@@ -96,6 +99,10 @@ export class SecureShield {
     private readonly payload: PayloadDetector;
     private readonly limits: InspectionLimits;
     private readonly config: Readonly<ShieldOptions>;
+    private readonly observerCapacity: number;
+    private observerPending = 0;
+    private observerSuppressed = 0;
+    private closed = false;
     private readonly counters: ShieldDiagnostics['counters'] = { inspected: 0, passed: 0, blocked: 0, observedMatches: 0, errors: 0, observerErrors: 0 };
 
     constructor(config: ShieldOptions = {}) {
@@ -103,6 +110,8 @@ export class SecureShield {
         if (config.profile !== undefined && config.profile !== 'onboarding' && config.profile !== 'enforce') throw new Error('Invalid security profile');
         const profileMode = config.profile === 'onboarding' ? 'monitor' : config.profile === 'enforce' ? 'block' : undefined;
         if (profileMode && config.mode && profileMode !== config.mode) throw new Error('Security profile conflicts with mode');
+        this.observerCapacity = config.observerMaxPending ?? 32;
+        if (!Number.isSafeInteger(this.observerCapacity) || this.observerCapacity < 1 || this.observerCapacity > 256) throw new RangeError('Invalid observerMaxPending');
         this.config = { ...config, mode: config.mode ?? profileMode ?? 'block' };
         this.monitor = config.monitor === true ? new SecurityMonitor() : config.monitor || undefined;
         this.limits = { ...defaultLimits, ...config.inspection };
@@ -149,6 +158,7 @@ export class SecureShield {
                 securityHeaders: enabled && !!this.headers
             },
             inspection: { ...this.limits },
+            observer: { pending: this.observerPending, capacity: this.observerCapacity, suppressed: this.observerSuppressed },
             counters: { ...this.counters }
         };
     }
@@ -161,10 +171,31 @@ export class SecureShield {
         } catch { /* telemetry is best effort */ }
         if (event.action === 'block') this.recordDecision('blocked');
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
+        this.deliverObserver(event);
+    }
+
+    private deliverObserver(event: SecurityEvent): void {
+        const observer = this.config.onThreat;
+        if (!observer || this.closed) return;
+        if (this.observerPending >= this.observerCapacity) {
+            this.observerSuppressed = Math.min(Number.MAX_SAFE_INTEGER, this.observerSuppressed + 1);
+            return;
+        }
+        this.observerPending++;
         try {
-            const pending = this.config.onThreat?.(event);
-            if (pending) void Promise.resolve(pending).catch(() => this.increment('observerErrors'));
-        } catch { this.increment('observerErrors'); }
+            const pending = observer({ ...event });
+            if (pending) {
+                void Promise.resolve(pending).then(
+                    () => { this.observerPending--; },
+                    () => { this.observerPending--; this.increment('observerErrors'); }
+                );
+            } else {
+                this.observerPending--;
+            }
+        } catch {
+            this.observerPending--;
+            this.increment('observerErrors');
+        }
     }
 
     private recordDecision(outcome: 'allowed' | 'blocked' | 'error'): void {
@@ -263,7 +294,12 @@ export class SecureShield {
     decrypt(data: EncryptedData): string { return this.crypto.decrypt(data); }
     /** Legacy structural-only check. Prefer assessRequest for detector results. */
     async checkRequest(req: Request): Promise<boolean> { return !this.validator.validate(req) && !!collectFields(req, this.limits); }
-    close(): void { this.rateLimiter?.destroy(); this.logger.close(); }
+    close(): void {
+        if (this.closed) return;
+        this.closed = true;
+        this.rateLimiter?.destroy();
+        this.logger.close();
+    }
 }
 
 /** One-call middleware with an explicit lifecycle; existing protection defaults are preserved. */
