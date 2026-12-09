@@ -1,0 +1,27 @@
+name: Native injection integration
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Fetch upstream source
+        run: git clone --depth 1 --branch v4.0.1 https://github.com/libinjection/libinjection.git "$RUNNER_TEMP/libinjection"
+      - name: Build native libraries
+        run: bash native/build-linux.sh "$RUNNER_TEMP/libinjection" "$(dirname "$(dirname "$(command -v node)")")/include/node" "$RUNNER_TEMP/shield-native"
+      - name: Node integration
+        run: node native/smoke-node.cjs "$RUNNER_TEMP/shield-native/shield-injection.node"
+      - name: PHP integration
+        run: php -d ffi.enable=1 packages/php/smoke.php "$RUNNER_TEMP/shield-native/libshield-injection.so"
