@@ -43,7 +43,8 @@ function boundedInteger(value: number, min: number, max: number): number {
 }
 
 function escapeHtml(value: string): string {
-    return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] ?? char));
+    const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return value.replace(/[&<>"']/g, char => entities[char] ?? char);
 }
 
 /** Process-local, bounded telemetry. No request values, addresses, URLs or credentials. */
