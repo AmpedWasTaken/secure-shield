@@ -18,11 +18,12 @@
   <a href="#native-sql-injection-and-xss-detection">Native engine</a> ·
   <a href="#php">PHP</a> ·
   <a href="#safe-database-access">Database protection</a> ·
+  <a href="#security-monitor">Monitor</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#security-and-limitations">Security</a>
 </p>
 
-> **Development preview:** The native libinjection integration, PHP package and safe database adapters are experimental changes in this branch. They are not yet part of a validated npm or Packagist release. Use the source checkout for these examples, not an older published package.
+> **Development preview:** The native libinjection integration, PHP package, monitor and safe database adapters are experimental changes in this branch. They are not yet part of a validated npm or Packagist release. Use the source checkout for these examples, not an older published package.
 
 ## Why Secure Shield?
 
@@ -45,6 +46,8 @@ The goal is defense in depth without an external scanning service, cloud API, or
 | Explicit parameter-bound SQL adapter | Experimental | Experimental PDO adapter |
 | HTML sanitization utilities | Yes | Use framework sanitizer |
 | Redacted threat events | Yes | Category returned to caller |
+| Admin dashboard and JSON statistics | Experimental | Not yet |
+| Throttled owner notification hook | Experimental | Not yet |
 | External detection service required | No | No |
 
 ## How it works
@@ -206,6 +209,33 @@ $customer = $db->execute('findCustomer', [$customerId])->fetch();
 
 These adapters do not intercept arbitrary SQL driver calls. Only register developer-owned SQL and authorize each operation independently. Never derive SQL text or permitted statement names from untrusted requests.
 
+## Security monitor
+
+Secure Shield Monitor adds optional process-local security telemetry, an administrator dashboard and a notification hook. See the [monitor guide](docs/monitor.md).
+
+```ts
+import { SecurityMonitor, SecureShield } from 'secure-shield';
+
+const monitor = new SecurityMonitor({
+  maxEvents: 100,
+  alertThreshold: 10,
+  cooldownMs: 300_000,
+  notify: async alert => {
+    // Your own configured email or messaging transport.
+    await sendOwnerAlert(alert);
+  }
+});
+
+const shield = new SecureShield({ mode: 'monitor', monitor });
+app.use(shield.middleware());
+
+// Supply your existing administrator authorization check.
+app.get('/admin/security', monitor.dashboard(isAuthorizedAdmin));
+app.get('/admin/security/data', monitor.dashboard(isAuthorizedAdmin, 'json'));
+```
+
+The dashboard shows allowed and blocked middleware decisions, error counts, findings by category, a 60-minute trend, recent redacted events and delivery status. Findings are not confirmed attacks. Monitor data is in memory, resets on restart and is not shared across workers. No notification is sent unless you configure a transport. PHP monitoring and persistent storage are not yet supported.
+
 ## Configuration
 
 ```ts
@@ -243,6 +273,7 @@ const shield = new SecureShield({
 | `requestValidation` | Allowed methods, hosts, content types and declared body length |
 | `logging` | Optional logging; disabled by default |
 | `onThreat` | Receive category, action and source without raw payload |
+| `monitor` | Optional local SecurityMonitor instance |
 
 ### Request outcomes
 
@@ -270,6 +301,7 @@ Native integration tests require the separate native build and PHP CLI with FFI 
 
 ## Roadmap
 
+- Persistent monitor storage, multi-instance aggregation and PHP monitoring.
 - Native binary packaging and cross-platform builds.
 - Contextual field policies and measurable false-positive reduction.
 - Symfony, Laravel and additional Node framework integrations.
