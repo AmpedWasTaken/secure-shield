@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 
 export interface SecurityHeadersOptions {
+    /** Emit CSP as report-only rather than enforcing it. */
+    cspReportOnly?: boolean;
     hsts?: boolean;
     noSniff?: boolean;
     xssFilter?: boolean;
@@ -18,6 +20,7 @@ export class SecurityHeaders {
 
     constructor(options: SecurityHeadersOptions = {}) {
         this.options = {
+            cspReportOnly: false,
             hsts: true,
             noSniff: true,
             xssFilter: false,
@@ -56,7 +59,7 @@ export class SecurityHeaders {
 
             // Content Security Policy
             if (this.options.contentSecurityPolicy) {
-                res.setHeader('Content-Security-Policy', this.getCSP());
+                res.setHeader(this.options.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy', this.getCSP());
             }
 
             // Remove sensitive headers
