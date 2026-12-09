@@ -19,13 +19,35 @@ export interface RequestHandler {
     (req: Request, res: Response, next: NextFunction): Promise<void> | void;
 }
 
+export interface ManagedRequestHandler extends RequestHandler {
+    close(): void;
+    diagnostics(): ShieldDiagnostics;
+}
+
 export interface SecurityEvent {
     action: 'block' | 'monitor';
     category: string;
     source: string;
 }
 
+export type ShieldProfile = 'onboarding' | 'enforce';
+
+export interface ShieldDiagnostics {
+    schemaVersion: 1;
+    profile: ShieldProfile | 'legacy';
+    enabled: boolean;
+    mode: 'monitor' | 'block';
+    runtime: string;
+    detector: 'heuristic' | 'custom';
+    csp: 'off' | 'report-only' | 'enforce';
+    controls: { sql: boolean; xss: boolean; noSql: boolean; payload: boolean; rateLimit: boolean; securityHeaders: boolean };
+    inspection: InspectionLimits;
+    counters: { inspected: number; passed: number; blocked: number; observedMatches: number; errors: number; observerErrors: number };
+}
+
 export interface ShieldOptions {
+    /** Optional staged rollout profile. Existing defaults are unchanged when omitted. */
+    profile?: ShieldProfile;
     enabled?: boolean;
     mode?: 'block' | 'monitor';
     sqlProtection?: boolean;
@@ -45,7 +67,7 @@ export interface ShieldOptions {
     inspection?: Partial<InspectionLimits>;
     logging?: LogOptions;
     crypto?: CryptoOptions;
-    onThreat?: (event: SecurityEvent) => void;
+    onThreat?: (event: SecurityEvent) => void | Promise<void>;
     monitor?: SecurityMonitor;
 }
 
@@ -53,6 +75,7 @@ export class SecureShield {
     private readonly rateLimiter?: RateLimiter;
     private readonly logger: Logger;
     private readonly headers?: SecurityHeaders;
+    private readonly csp: ShieldDiagnostics['csp'];
     private readonly validator: RequestValidator;
     private readonly sanitizer = new DefaultInputSanitizer();
     private readonly crypto: CryptoUtils;
@@ -62,10 +85,14 @@ export class SecureShield {
     private readonly payload: PayloadDetector;
     private readonly limits: InspectionLimits;
     private readonly config: Readonly<ShieldOptions>;
+    private readonly counters: ShieldDiagnostics['counters'] = { inspected: 0, passed: 0, blocked: 0, observedMatches: 0, errors: 0, observerErrors: 0 };
 
     constructor(config: ShieldOptions = {}) {
         if (config.mode !== undefined && config.mode !== 'block' && config.mode !== 'monitor') throw new Error('Invalid security mode');
-        this.config = { ...config };
+        if (config.profile !== undefined && config.profile !== 'onboarding' && config.profile !== 'enforce') throw new Error('Invalid security profile');
+        const profileMode = config.profile === 'onboarding' ? 'monitor' : config.profile === 'enforce' ? 'block' : undefined;
+        if (profileMode && config.mode && profileMode !== config.mode) throw new Error('Security profile conflicts with mode');
+        this.config = { ...config, mode: config.mode ?? profileMode ?? 'block' };
         this.limits = { ...defaultLimits, ...config.inspection };
         for (const value of Object.values(this.limits)) {
             if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid inspection limit');
@@ -76,46 +103,86 @@ export class SecureShield {
         this.payload = new PayloadDetector(config.payloadOptions);
         this.validator = new RequestValidator(config.requestValidation);
         this.crypto = new CryptoUtils(config.crypto);
-        const headers = config.securityHeaders;
+        const headers: ShieldOptions['securityHeaders'] = config.profile === 'onboarding' && config.securityHeaders === undefined
+            ? { cspReportOnly: true }
+            : config.securityHeaders;
         if (headers !== false && headers?.enabled !== false) this.headers = new SecurityHeaders(headers);
+        this.csp = !this.headers || headers === false || headers?.contentSecurityPolicy === false ? 'off' : headers?.cspReportOnly ? 'report-only' : 'enforce';
         const rate = config.rateLimit ?? config.rateLimiting;
         if (rate !== false && (rate as { enabled?: boolean } | undefined)?.enabled !== false) this.rateLimiter = new RateLimiter(rate);
         this.logger = new Logger({ enabled: false, ...config.logging });
     }
 
+    private increment(key: keyof ShieldDiagnostics['counters']): void {
+        this.counters[key] = Math.min(Number.MAX_SAFE_INTEGER, this.counters[key] + 1);
+    }
+
+    /** Local, bounded snapshot; contains no request values, identities, or secrets. */
+    diagnostics(): ShieldDiagnostics {
+        const enabled = this.config.enabled !== false;
+        return {
+            schemaVersion: 1,
+            profile: this.config.profile ?? 'legacy',
+            enabled,
+            mode: this.config.mode ?? 'block',
+            runtime: process.version,
+            detector: this.config.injectionEngine ? 'custom' : 'heuristic',
+            csp: enabled ? this.csp : 'off',
+            controls: {
+                sql: enabled && this.config.sqlProtection !== false,
+                xss: enabled && this.config.xssProtection !== false,
+                noSql: enabled && this.config.noSqlProtection !== false,
+                payload: enabled && this.config.payloadProtection !== false,
+                rateLimit: enabled && !!this.rateLimiter,
+                securityHeaders: enabled && !!this.headers
+            },
+            inspection: { ...this.limits },
+            counters: { ...this.counters }
+        };
+    }
+
     private report(event: SecurityEvent): void {
+        this.increment(event.action === 'block' ? 'blocked' : 'observedMatches');
         try { this.config.monitor?.recordThreat(event); } catch { /* telemetry is best effort */ }
+        if (event.action === 'block') this.recordDecision('blocked');
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
-        try { this.config.onThreat?.(event); } catch { /* observer must not control requests */ }
+        try {
+            const pending = this.config.onThreat?.(event);
+            if (pending) void Promise.resolve(pending).catch(() => this.increment('observerErrors'));
+        } catch { this.increment('observerErrors'); }
+    }
+
+    private recordDecision(outcome: 'allowed' | 'blocked' | 'error'): void {
+        try { this.config.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
     }
 
     middleware(): RequestHandler {
         return async (req, res, next) => {
             if (this.config.enabled === false) { next(); return; }
-            const record = (outcome: 'allowed' | 'blocked' | 'error') => {
-                try { this.config.monitor?.recordDecision(outcome); } catch { /* telemetry is best effort */ }
-            };
+            this.increment('inspected');
             try {
                 this.headers?.middleware()(req, res, () => undefined);
                 const rate = this.rateLimiter?.consume(this.rateLimiter.getClientId(req));
                 if (rate && !rate.allowed) {
+                    this.report({ action: 'block', category: 'RATE_LIMIT_EXCEEDED', source: 'request' });
                     res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rate.reset - Date.now()) / 1000))));
-                    record('blocked');
                     res.status(429).json({ error: 'TOO_MANY_REQUESTS' });
                     return;
                 }
                 const failure = this.validator.validate(req);
                 if (failure) {
+                    this.report({ action: 'block', category: failure.code, source: 'request' });
                     if (failure.allow) res.setHeader('Allow', failure.allow);
-                    record('blocked');
                     res.status(failure.status).json({ error: failure.code }); return;
                 }
                 const fields = collectFields(req, this.limits);
-                if (!fields) { record('blocked'); res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return; }
+                if (!fields) {
+                    this.report({ action: 'block', category: 'INSPECTION_LIMIT_EXCEEDED', source: 'request' });
+                    res.status(413).json({ error: 'INSPECTION_LIMIT_EXCEEDED' }); return;
+                }
                 for (const field of fields) {
                     if (field.key && ['__proto__', 'constructor', 'prototype'].includes(field.value)) {
                         this.report({ action: 'block', category: 'UNSAFE_OBJECT_KEY', source: field.source });
-                        record('blocked');
                         res.status(400).json({ error: 'INVALID_REQUEST' });
                         return;
                     }
@@ -128,15 +195,17 @@ export class SecureShield {
                     if (category) {
                         const action = this.config.mode === 'monitor' ? 'monitor' : 'block';
                         this.report({ action, category, source: field.source });
-                        if (action === 'block') { record('blocked'); res.status(403).json({ error: 'SECURITY_THREAT_DETECTED' }); return; }
+                        if (action === 'block') { res.status(403).json({ error: 'SECURITY_THREAT_DETECTED' }); return; }
                     }
                 }
             } catch (error) {
-                record('error');
+                this.increment('errors');
+                this.recordDecision('error');
                 next(error);
                 return;
             }
-            record('allowed');
+            this.increment('passed');
+            this.recordDecision('allowed');
             next();
         };
     }
@@ -149,8 +218,13 @@ export class SecureShield {
     close(): void { this.rateLimiter?.destroy(); this.logger.close(); }
 }
 
-export function secureShield(options?: ShieldOptions): RequestHandler {
-    return new SecureShield(options).middleware();
+/** One-call middleware with an explicit lifecycle; existing protection defaults are preserved. */
+export function secureShield(options?: ShieldOptions): ManagedRequestHandler {
+    const shield = new SecureShield(options);
+    return Object.assign(shield.middleware(), {
+        close: () => shield.close(),
+        diagnostics: () => shield.diagnostics()
+    });
 }
 
 export {
@@ -164,6 +238,5 @@ export type { InspectionLimits, RateLimitConfig, RequestValidatorOptions, Securi
 
 export { SafeDatabase } from './runtime/database';
 export type { SqlValue, Statement } from './runtime/database';
-
 export { SecurityMonitor } from './monitor/securityMonitor';
 export type { MonitorOptions, MonitorAlert, MonitorEvent } from './monitor/securityMonitor';

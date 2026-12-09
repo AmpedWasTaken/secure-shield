@@ -103,6 +103,19 @@ Start in monitor mode and review events against normal application traffic befor
 
 Call `shield.close()` on shutdown. Do not log request payloads or credentials.
 
+### Managed middleware and rollout profiles
+
+```ts
+import { secureShield } from 'secure-shield';
+
+const protection = secureShield({ profile: 'onboarding' });
+app.use(protection);
+// protection.diagnostics() returns a redacted local snapshot.
+// protection.close() releases resources during shutdown.
+```
+
+The onboarding profile selects monitor mode and CSP report-only when headers are not explicitly configured. The enforce profile selects blocking mode. Hard request validation and rate limits remain active during onboarding. Asynchronous observer rejections are isolated and counted. Review the [enterprise roadmap](docs/enterprise-roadmap.md) and [upstream research catalog](docs/research-catalog.md) for future plans.
+
 ## Native SQL injection and XSS detection
 
 The experimental engine integrates the original C implementation of libinjection using a small shared ABI. Node.js loads a Node-API addon and PHP uses a local shared library.
@@ -262,6 +275,7 @@ const shield = new SecureShield({
 
 | Option | Purpose |
 | --- | --- |
+| `profile` | Optional onboarding or enforce rollout profile |
 | `enabled` | Enable or disable middleware |
 | `mode` | `monitor` or `block`; defaults to blocking |
 | `sqlProtection`, `xssProtection` | Enable respective detectors |
