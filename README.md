@@ -48,3 +48,7 @@ MIT license.
 - Encryption requires a stable key; decryption returns UTF-8 text, including serialized JSON. Previously generated random keys cannot be reconstructed after process restart. Do not upgrade encrypted-data workflows without checking existing key availability.
 - Security headers are stricter, so test CSP against your frontend. The legacy generic payload detector overlaps other heuristic modules; disable it separately if you need to suppress those checks.
 - This branch has not completed release validation and should not be treated as a supported release.
+
+## Experimental native detection
+
+The optional libinjection integration for Node.js and PHP is documented in [Native injection detection](docs/native-injection.md). It requires a separate Linux native build and has not been released for production.
