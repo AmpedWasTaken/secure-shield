@@ -118,6 +118,12 @@ const monitor = new SecurityMonitor({
 
 The example requires application-owned SMTP configuration and is not a built-in mailer. A successful callback means the transport accepted the notification, not that the recipient received it. Avoid putting raw requests or secrets in messages.
 
+## Middleware observer delivery
+
+The separate middleware `onThreat` callback accepts a synchronous or asynchronous function. At most 32 callback promises are outstanding by default; configure `observerMaxPending` between 1 and 256 if needed. When capacity is exhausted, additional callback deliveries are skipped and counted in `protection.diagnostics().observer.suppressed`. Local enforcement and the local monitor are unaffected. The diagnostic snapshot also exposes the current pending count and configured capacity.
+
+The callback receives a detached event object. Callback failures are counted in `counters.observerErrors`. There is no retry queue. Implement bounded transport timeouts; a callback that never settles occupies its slot. Synchronous callback work still runs on the request thread, so keep it small. Shut down the middleware after the HTTP server stops accepting requests; `close()` stops new callback deliveries but does not cancel already running callbacks.
+
 ## Storage and privacy
 
 No raw payloads, query values, full paths, headers, IP addresses, cookies, tokens or passwords are retained by the monitor. Events include timestamp, category, action and source only. The monitor retains at most 200 recent findings and 60 minute buckets. Counters and history live in memory and reset on process restart; separate worker processes have separate data and cooldowns. There is no durable storage, multi-instance aggregation, real-time streaming, built-in email transport, PHP dashboard or external management service yet.
