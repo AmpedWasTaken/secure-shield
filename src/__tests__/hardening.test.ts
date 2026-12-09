@@ -197,6 +197,19 @@ describe('production hardening', () => {
             expect(shield.diagnostics().counters.blocked).toBe(0);
         } finally { shield.close(); }
     });
+    it('supports a one-option monitor and records policy blocks consistently', async () => {
+        const shield = secureShield({ monitor: true, rateLimit: { maxRequests: 1 } });
+        try {
+            expect(shield.monitor).toBeDefined();
+            await shield(request(), response(), jest.fn());
+            const res = response();
+            await shield(request(), res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(429);
+            expect(shield.monitor?.snapshot().totals).toEqual({ allowed: 1, blocked: 1, error: 0, findings: 0 });
+            expect(shield.monitor?.snapshot().policyCategories.RATE_LIMIT_EXCEEDED).toBe(1);
+            expect(shield.diagnostics().counters.blocked).toBe(1);
+        } finally { shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
