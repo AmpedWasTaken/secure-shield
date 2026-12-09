@@ -152,6 +152,51 @@ describe('production hardening', () => {
             expect(shield.diagnostics()).toMatchObject({ enabled: false, csp: 'off', controls: { sql: false, xss: false, noSql: false, payload: false, rateLimit: false, securityHeaders: false }, counters: { inspected: 0 } });
         } finally { shield.close(); }
     });
+    it('shares detector decisions between assessment and middleware without telemetry side effects', async () => {
+        const onThreat = jest.fn();
+        const shield = secureShield({
+            profile: 'enforce', rateLimit: false, onThreat,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false }
+        });
+        try {
+            const req = request({ body: { message: 'test-detection-marker' } });
+            const assessment = shield.assessRequest(req);
+            expect(assessment).toEqual({ allowed: false, status: 403, events: [{ action: 'block', category: 'SQL_INJECTION', source: 'body' }] });
+            expect(shield.diagnostics().counters.inspected).toBe(0);
+            expect(onThreat).not.toHaveBeenCalled();
+            const res = response();
+            await shield(req, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(assessment.status);
+            expect(onThreat).toHaveBeenCalledWith(assessment.events[0]);
+        } finally { shield.close(); }
+    });
+    it('deduplicates monitored findings within a single request but not across requests', async () => {
+        const onThreat = jest.fn();
+        const shield = secureShield({
+            profile: 'onboarding', rateLimit: false, onThreat,
+            injectionEngine: { sqli: value => value === 'test-detection-marker', xss: () => false }
+        });
+        try {
+            const req = request({ body: { a: 'test-detection-marker', b: 'test-detection-marker' }, query: { c: 'test-detection-marker' } });
+            const result = shield.assessRequest(req);
+            expect(result.allowed).toBe(true);
+            expect(result.events).toHaveLength(2);
+            expect(result.events.map(event => event.source).sort()).toEqual(['body', 'query']);
+            await shield(req, response(), jest.fn());
+            await shield(req, response(), jest.fn());
+            expect(onThreat).toHaveBeenCalledTimes(4);
+            expect(shield.diagnostics().counters.observedMatches).toBe(4);
+        } finally { shield.close(); }
+    });
+    it('reports structural assessment failures even in onboarding mode', () => {
+        const shield = secureShield({ profile: 'onboarding', rateLimit: false });
+        try {
+            expect(shield.assessRequest(request({ method: 'TRACE' }))).toEqual({
+                allowed: false, status: 405, events: [{ action: 'block', category: 'METHOD_NOT_ALLOWED', source: 'request' }]
+            });
+            expect(shield.diagnostics().counters.blocked).toBe(0);
+        } finally { shield.close(); }
+    });
     it('requires explicit keys and supports decrypting after restart', () => {
         expect(() => new CryptoUtils().encrypt('data')).toThrow();
         const secretKey = Buffer.alloc(32, 1);
