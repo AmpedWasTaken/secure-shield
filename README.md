@@ -1,54 +1,298 @@
-# SecureShield
+<p align="center">
+  <img src="docs/assets/secure-shield-banner.svg" alt="Secure Shield — embedded application security for Node.js and PHP" width="100%">
+</p>
 
-Security middleware for Node.js and Express applications. Local request inspection, security headers, request validation and rate limiting.
+<h1 align="center">Secure Shield</h1>
+<p align="center">Local-first application security middleware and safe runtime adapters.</p>
 
-> Defense in depth, not a substitute for parameterized database queries, output encoding, authentication or authorization.
+<p align="center">
+  <a href="https://github.com/AmpedWasTaken/secure-shield/actions/workflows/ci.yml"><img src="https://github.com/AmpedWasTaken/secure-shield/actions/workflows/ci.yml/badge.svg" alt="CI on main"></a>
+  <a href="https://www.npmjs.com/package/secure-shield"><img src="https://img.shields.io/npm/v/secure-shield?label=npm" alt="Published npm version"></a>
+  <img src="https://img.shields.io/badge/Node.js-22%2B-339933" alt="Node.js 22+">
+  <img src="https://img.shields.io/badge/PHP-8.2%2B%20experimental-777BB4" alt="PHP 8.2+ experimental">
+  <img src="https://img.shields.io/badge/license-MIT-55c9b0" alt="MIT license">
+</p>
 
-## Installation
+<p align="center">
+  <a href="#quick-start-nodejs">Quick start</a> ·
+  <a href="#native-sql-injection-and-xss-detection">Native engine</a> ·
+  <a href="#php">PHP</a> ·
+  <a href="#safe-database-access">Database protection</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#security-and-limitations">Security</a>
+</p>
 
-```sh
+> **Development preview:** The native libinjection integration, PHP package and safe database adapters are experimental changes in this branch. They are not yet part of a validated npm or Packagist release. Use the source checkout for these examples, not an older published package.
+
+## Why Secure Shield?
+
+Secure Shield adds a local inspection layer between untrusted HTTP requests and your application handlers. It can monitor suspicious input or reject a request before the controller receives it. An optional native engine uses [libinjection](https://github.com/libinjection/libinjection) for parser-based SQL injection and XSS detection.
+
+The goal is defense in depth without an external scanning service, cloud API, or AI dependency. Request detection complements, but never replaces, safe application code.
+
+## Features
+
+| Feature | Node.js | PHP preview |
+| --- | --- | --- |
+| SQL injection and XSS detection | Heuristics; optional native engine | Native engine |
+| NoSQL injection and additional payload heuristics | Yes | Not yet |
+| Unsafe object key detection | Yes | Array key inspection |
+| Bounded parsed-input inspection | Yes | Yes |
+| Monitor / block mode | Built-in middleware | Caller-controlled |
+| HTTP request validation | Yes | Use framework / ingress |
+| Security headers | Yes | Use framework / ingress |
+| Process-local rate limiting | Yes | Not yet |
+| Explicit parameter-bound SQL adapter | Experimental | Experimental PDO adapter |
+| HTML sanitization utilities | Yes | Use framework sanitizer |
+| Redacted threat events | Yes | Category returned to caller |
+| External detection service required | No | No |
+
+## How it works
+
+```mermaid
+flowchart TD
+    A[Incoming HTTP request] --> B[Ingress and bounded body parsing]
+    B --> C[Secure Shield request inspection]
+    C --> D{Policy decision}
+    D -->|Reject| E[HTTP error response]
+    D -->|Allow or monitor| F[Application handler]
+    F --> G[Registered parameter-bound database statements]
+```
+
+1. The ingress and framework parse the request with explicit byte limits.
+2. Node middleware applies configured headers, rate limiting and HTTP validation.
+3. Secure Shield walks parsed request fields and keys within bounded depth, size and node limits.
+4. Detection uses the configured engine. Block mode stops detected threats; monitor mode reports them without blocking. Hard validation errors remain enforced.
+5. The application uses safe database APIs and context-appropriate output encoding regardless of the detection result.
+
+PHP currently exposes an explicit inspection method rather than automatic framework middleware.
+
+## Quick start: Node.js
+
+**Requirements:** Node.js 22 or newer and Express. For released functionality:
+
+```bash
 npm install secure-shield
 ```
 
-## Express
+For the experimental functionality in this branch, clone the source checkout, run `npm ci` and `npm run build`, then install the built local package in your application.
 
 ```ts
 import express from 'express';
 import { SecureShield } from 'secure-shield';
 
 const app = express();
-const shield = new SecureShield({ mode: 'monitor' });
+const shield = new SecureShield({
+  mode: 'monitor',
+  onThreat: event => console.info(event)
+});
 
 app.use(express.json({ limit: '64kb' }));
+app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(shield.middleware());
+
+app.get('/health', (_req, res) => res.json({ ok: true }));
+
+app.listen(3000);
 ```
 
-Start in monitor mode, review false positives, then use block mode when the policy fits your application. Set trusted proxies explicitly using Express configuration; do not blindly trust forwarding headers. Use a parser or ingress with actual byte limits (including chunked and compressed requests); inspection limits apply to parsed fields, not wire bytes. For route parameters, mount the middleware after the route has been matched.
+Start in monitor mode and review events against normal application traffic before switching to `mode: 'block'`. Register middleware after the relevant parser and before business logic. Route parameters are only available once a route is matched; inspect them with route-level middleware as appropriate.
+
+Call `shield.close()` on shutdown. Do not log request payloads or credentials.
+
+## Native SQL injection and XSS detection
+
+The experimental engine integrates the original C implementation of libinjection using a small shared ABI. Node.js loads a Node-API addon and PHP uses a local shared library.
+
+### Build on Linux
+
+You need a C compiler, matching Node headers and a reviewed, integrity-verified libinjection 4.x source checkout.
+
+```bash
+bash native/build-linux.sh /absolute/path/to/libinjection \
+  /absolute/path/to/node/include/node /absolute/path/to/output
+```
+
+Outputs:
+
+- `shield-injection.node` — Node.js addon.
+- `libshield-injection.so` — PHP FFI library.
+- Upstream license file.
+
+Install binaries in an administrator-owned deployment directory. Never load a native library path from a request.
 
 ```ts
+import { SecureShield, loadLibinjection } from 'secure-shield';
+
 const shield = new SecureShield({
-    mode: 'block',
-    rateLimit: { maxRequests: 100, windowMs: 60000, maxClients: 10000 },
-    inspection: { maxDepth: 16, maxNodes: 2048, maxBytes: 65536 },
-    onThreat: event => console.info(event)
+  mode: 'monitor',
+  injectionEngine: loadLibinjection('/opt/secure-shield/shield-injection.node')
 });
 ```
 
-Call `shield.close()` when shutting down. Rate limits are process-local. Logging is off unless explicitly enabled. Observer events contain only category, action and source. An explicit stable 32-byte key is required for encryption. Store keys securely and do not use the generic sanitizer as a replacement for context-specific escaping or SQL parameters.
+The optional engine replaces the SQLi and XSS checks inside the middleware. The legacy generic payload detector remains a separate heuristic layer; disabling it also removes its other checks. Review overlap during tuning rather than silently disabling protections. Engine failures must reach an error handler that terminates the request with a generic 5xx.
 
-## Status
+See the [native integration guide](docs/native-injection.md) for deployment details.
 
-This package uses heuristic detectors; false positives and false negatives are possible. Distributed rate limiting, edge adapters, an independent security audit and performance benchmarks are not yet provided. See [SECURITY.md](SECURITY.md).
+## PHP
 
-MIT license.
+**Requirements:** PHP 8.2+, FFI enabled under a reviewed deployment policy, and the Linux native library. PDO is also required by the development Composer package. Shared hosting may not support FFI.
 
-## Migration notes for the development branch
+The Composer package is not yet published on Packagist. Use a local Composer path repository pointing at `packages/php` from the source checkout, or load the class directly for development.
 
-- Node.js 22 or newer is required. The rate limiter is now a bounded, fixed-window, process-local limiter. Legacy brute-force options do not implement a separate authentication policy; use a login-specific control until that module is available.
-- Encryption requires a stable key; decryption returns UTF-8 text, including serialized JSON. Previously generated random keys cannot be reconstructed after process restart. Do not upgrade encrypted-data workflows without checking existing key availability.
-- Security headers are stricter, so test CSP against your frontend. The legacy generic payload detector overlaps other heuristic modules; disable it separately if you need to suppress those checks.
-- This branch has not completed release validation and should not be treated as a supported release.
+```php
+<?php
+require '/path/to/secure-shield/packages/php/src/Shield.php';
 
-## Experimental native detection
+use SecureShield\Shield;
 
-The optional libinjection integration for Node.js and PHP is documented in [Native injection detection](docs/native-injection.md). It requires a separate Linux native build and has not been released for production.
+try {
+    $shield = new Shield('/opt/secure-shield/libshield-injection.so');
+    $finding = $shield->inspect([
+        'query' => $_GET,
+        'form' => $_POST,
+    ]);
+    if ($finding !== null) {
+        http_response_code($finding === 'INSPECTION_LIMIT_EXCEEDED' ? 413 : 403);
+        exit;
+    }
+} catch (Throwable $error) {
+    http_response_code(500);
+    exit;
+}
+
+// Continue to your application handler.
+```
+
+Supply the same bounded parsed JSON, route parameters and other inputs consumed by your application. This example only handles query and form fields. Do not enable FFI globally just to install Secure Shield.
+
+## Safe database access
+
+Request filtering cannot determine whether every possible application query is safe. The experimental database adapters help keep trusted SQL text separate from untrusted values. Register static SQL at startup and execute it by name.
+
+### Node.js — mysql2
+
+```ts
+import { SafeDatabase } from 'secure-shield';
+
+// pool is a mysql2 promise-based connection pool.
+const db = new SafeDatabase({
+  findCustomer: {
+    sql: 'SELECT name FROM customers WHERE id = ?',
+    parameterCount: 1
+  }
+}, (sql, values) => pool.execute(sql, values));
+
+const result = await db.execute('findCustomer', [customerId]);
+```
+
+For PostgreSQL, register SQL using the driver's positional placeholder syntax and pass values separately to the driver's parameter-binding API.
+
+### PHP — PDO
+
+```php
+use SecureShield\SafeDatabase;
+
+// $pdo is configured with exception mode and native prepares where supported.
+$db = new SafeDatabase($pdo, [
+    'findCustomer' => [
+        'sql' => 'SELECT name FROM customers WHERE id = ?',
+        'parameterCount' => 1,
+    ],
+]);
+
+$customer = $db->execute('findCustomer', [$customerId])->fetch();
+```
+
+These adapters do not intercept arbitrary SQL driver calls. Only register developer-owned SQL and authorize each operation independently. Never derive SQL text or permitted statement names from untrusted requests.
+
+## Configuration
+
+```ts
+const shield = new SecureShield({
+  mode: 'monitor',
+  sqlProtection: true,
+  xssProtection: true,
+  noSqlProtection: true,
+  payloadProtection: true,
+  rateLimit: {
+    maxRequests: 100,
+    windowMs: 60_000,
+    maxClients: 10_000
+  },
+  inspection: {
+    maxDepth: 16,
+    maxNodes: 2048,
+    maxBytes: 65_536,
+    maxFieldBytes: 8192
+  },
+  onThreat: event => console.info(event)
+});
+```
+
+| Option | Purpose |
+| --- | --- |
+| `enabled` | Enable or disable middleware |
+| `mode` | `monitor` or `block`; defaults to blocking |
+| `sqlProtection`, `xssProtection` | Enable respective detectors |
+| `injectionEngine` | Optional native or custom parser engine |
+| `noSqlProtection`, `payloadProtection` | Enable additional Node heuristics |
+| `inspection` | Bound parsed input depth, nodes and bytes |
+| `rateLimit` | Configure or disable process-local rate limiting |
+| `securityHeaders` | Configure or disable security headers |
+| `requestValidation` | Allowed methods, hosts, content types and declared body length |
+| `logging` | Optional logging; disabled by default |
+| `onThreat` | Receive category, action and source without raw payload |
+
+### Request outcomes
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid request or unsafe object key |
+| 403 | Detected threat in block mode |
+| 405 | Disallowed HTTP method |
+| 413 | Body or parsed inspection limit exceeded |
+| 415 | Unsupported content type |
+| 429 | Rate limit exceeded |
+| 5xx | Unexpected engine or application error; configure a terminating error handler |
+
+## Development
+
+```bash
+npm ci
+npm run build
+npm test
+npm run lint
+npm pack --dry-run
+```
+
+Native integration tests require the separate native build and PHP CLI with FFI and PDO SQLite. See [CI workflows](.github/workflows) and the [native guide](docs/native-injection.md).
+
+## Roadmap
+
+- Native binary packaging and cross-platform builds.
+- Contextual field policies and measurable false-positive reduction.
+- Symfony, Laravel and additional Node framework integrations.
+- Additional safe runtime adapters and optional rulesets.
+- Shared conformance tests, benchmarks and independent security review.
+
+## Security and limitations
+
+Secure Shield is not a guarantee against SQL injection, XSS or other attacks. False positives and false negatives are possible. Always use parameterized SQL, context-specific output encoding, maintained HTML sanitizers, authentication, authorization and safe framework configuration.
+
+- Configure trusted reverse proxies explicitly; never blindly trust forwarding headers.
+- Enforce actual wire-body and decompression limits before parsing.
+- Request inspection cannot protect against every stored or DOM-based XSS scenario.
+- Rate limits are process-local, not distributed.
+- Native loading is experimental and Linux-only; PHP feature parity and automatic runtime interception are not yet provided.
+- The development branch has not completed release validation or an independent security audit.
+- Encryption helpers require a stable 32-byte key. Previously generated random keys cannot be reconstructed after restart. Decryption returns UTF-8 text.
+- Test stricter security headers and CSP against your application before deployment.
+
+Read the [security policy](SECURITY.md). Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/AmpedWasTaken/secure-shield/security/advisories/new).
+
+## License
+
+MIT. libinjection is a separate upstream project; retain its applicable license notices when distributing native builds.
+
+<p align="center">Built by <a href="https://github.com/AmpedWasTaken">Amped</a> · Local-first security for developers.</p>
