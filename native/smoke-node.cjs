@@ -11,7 +11,7 @@ const shield = new SecureShield({ mode: 'block', injectionEngine: engine, payloa
 const response = { statusCode: 0, status(code) { this.statusCode = code; return this; }, json() {} };
 (async () => {
     let next = false;
-    await shield.middleware()({ method: 'GET', headers: {}, query: { q: '<script>alert(1)</script>' }, params: {}, body: {} }, response, error => { if (error) throw error; next = true; });
+    await shield.middleware()({ method: 'GET', url: '/', headers: {}, get: name => name === 'host' ? 'localhost' : undefined, query: { q: '<script>alert(1)</script>' }, params: {}, body: {} }, response, error => { if (error) throw error; next = true; });
     assert.equal(response.statusCode, 403);
     assert.equal(next, false);
     shield.close();
