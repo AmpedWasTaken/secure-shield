@@ -255,6 +255,10 @@ app.get('/admin/security/data', monitor.dashboard(isAuthorizedAdmin, 'json'));
 
 The dashboard shows allowed and blocked middleware decisions, error counts, findings by category, a 60-minute trend, recent redacted events and delivery status. Findings are not confirmed attacks. Monitor data is in memory, resets on restart and is not shared across workers. No notification is sent unless you configure a transport. PHP monitoring and persistent storage are not yet supported.
 
+## Application errors and structured logs
+
+Enable the local monitor and register `app.use(shield.errorHandler())` after all routes and parsers. Secure Shield can return generic JSON errors with a reference ID while recording bounded error metadata in the authenticated dashboard. Structured application logs accept only explicitly registered event codes; raw messages and stack traces are not retained by this monitor. See [application monitoring and error protection](docs/application-monitor.md) for integration and limitations.
+
 ## Configuration
 
 ```ts
