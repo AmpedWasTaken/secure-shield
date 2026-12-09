@@ -66,6 +66,48 @@ sendOwnerAlert is an application-provided transport that uses a verified owner r
 
 Alerts trigger once the current minute reaches the threshold, subject to a global cooldown and one in-flight delivery per monitor. Failed sends are counted, but not automatically retried. There is no unbounded notification queue. If a callback never resolves, delivery remains suppressed until it resolves or the process restarts; implement transport timeouts.
 
+### Example email transport (optional)
+
+In your application, install a maintained SMTP client such as Nodemailer separately. Configure SMTP credentials, sender and the verified website-owner address using environment variables or your secret manager. For example, with an SMTP service that supports implicit TLS:
+
+```ts
+import nodemailer from 'nodemailer';
+
+const owner = process.env.SECURITY_OWNER_EMAIL;
+const sender = process.env.SECURITY_FROM_EMAIL;
+const host = process.env.SMTP_HOST;
+const user = process.env.SMTP_USER;
+const pass = process.env.SMTP_PASSWORD;
+if (!owner || !sender || !host || !user || !pass) {
+  throw new Error('Missing security email configuration');
+}
+
+const transport = nodemailer.createTransport({
+  host, port: 465, secure: true,
+  auth: { user, pass },
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 10000
+});
+
+const monitor = new SecurityMonitor({
+  alertThreshold: 10,
+  cooldownMs: 300_000,
+  notify: async alert => {
+    await transport.sendMail({
+      from: sender,
+      to: owner,
+      subject: 'Secure Shield: elevated security activity',
+      text: 'Category: ' + alert.latest.category +
+        '\nFindings this minute: ' + alert.findingsInMinute +
+        '\nUTC time: ' + alert.timestamp
+    });
+  }
+});
+```
+
+The example requires application-owned SMTP configuration and is not a built-in mailer. A successful callback means the transport accepted the notification, not that the recipient received it. Avoid putting raw requests or secrets in messages.
+
 ## Storage and privacy
 
 No raw payloads, query values, full paths, headers, IP addresses, cookies, tokens or passwords are retained by the monitor. Events include timestamp, category, action and source only. The monitor retains at most 200 recent findings and 60 minute buckets. Counters and history live in memory and reset on process restart; separate worker processes have separate data and cooldowns. There is no durable storage, multi-instance aggregation, real-time streaming, built-in email transport, PHP dashboard or external management service yet.
