@@ -20,6 +20,7 @@ export interface RequestHandler {
 
 export interface ManagedRequestHandler extends RequestHandler {
     close(): void;
+    diagnostics(): ShieldDiagnostics;
 }
 
 export interface SecurityEvent {
@@ -28,7 +29,23 @@ export interface SecurityEvent {
     source: string;
 }
 
+export type ShieldProfile = 'onboarding' | 'enforce';
+
+export interface ShieldDiagnostics {
+    schemaVersion: 1;
+    profile: ShieldProfile | 'legacy';
+    enabled: boolean;
+    mode: 'monitor' | 'block';
+    runtime: string;
+    detector: 'heuristic' | 'custom';
+    controls: { sql: boolean; xss: boolean; noSql: boolean; payload: boolean; rateLimit: boolean; securityHeaders: boolean };
+    inspection: InspectionLimits;
+    counters: { inspected: number; passed: number; blocked: number; observedMatches: number; errors: number; observerErrors: number };
+}
+
 export interface ShieldOptions {
+    /** Optional staged rollout profile. Existing defaults are unchanged when omitted. */
+    profile?: ShieldProfile;
     enabled?: boolean;
     mode?: 'block' | 'monitor';
     sqlProtection?: boolean;
@@ -64,10 +81,14 @@ export class SecureShield {
     private readonly payload: PayloadDetector;
     private readonly limits: InspectionLimits;
     private readonly config: Readonly<ShieldOptions>;
+    private readonly counters: ShieldDiagnostics['counters'] = { inspected: 0, passed: 0, blocked: 0, observedMatches: 0, errors: 0, observerErrors: 0 };
 
     constructor(config: ShieldOptions = {}) {
         if (config.mode !== undefined && config.mode !== 'block' && config.mode !== 'monitor') throw new Error('Invalid security mode');
-        this.config = { ...config };
+        if (config.profile !== undefined && config.profile !== 'onboarding' && config.profile !== 'enforce') throw new Error('Invalid security profile');
+        const profileMode = config.profile === 'onboarding' ? 'monitor' : config.profile === 'enforce' ? 'block' : undefined;
+        if (profileMode && config.mode && profileMode !== config.mode) throw new Error('Security profile conflicts with mode');
+        this.config = { ...config, mode: config.mode ?? profileMode ?? 'block' };
         this.limits = { ...defaultLimits, ...config.inspection };
         for (const value of Object.values(this.limits)) {
             if (!Number.isSafeInteger(value) || value < 1) throw new RangeError('Invalid inspection limit');
@@ -78,24 +99,55 @@ export class SecureShield {
         this.payload = new PayloadDetector(config.payloadOptions);
         this.validator = new RequestValidator(config.requestValidation);
         this.crypto = new CryptoUtils(config.crypto);
-        const headers = config.securityHeaders;
+        const headers = config.profile === 'onboarding' && config.securityHeaders === undefined
+            ? { cspReportOnly: true }
+            : config.securityHeaders;
         if (headers !== false && headers?.enabled !== false) this.headers = new SecurityHeaders(headers);
         const rate = config.rateLimit ?? config.rateLimiting;
         if (rate !== false && (rate as { enabled?: boolean } | undefined)?.enabled !== false) this.rateLimiter = new RateLimiter(rate);
         this.logger = new Logger({ enabled: false, ...config.logging });
     }
 
+    private increment(key: keyof ShieldDiagnostics['counters']): void {
+        this.counters[key] = Math.min(Number.MAX_SAFE_INTEGER, this.counters[key] + 1);
+    }
+
+    /** Local, bounded snapshot; contains no request values, identities, or secrets. */
+    diagnostics(): ShieldDiagnostics {
+        const enabled = this.config.enabled !== false;
+        return {
+            schemaVersion: 1,
+            profile: this.config.profile ?? 'legacy',
+            enabled,
+            mode: this.config.mode ?? 'block',
+            runtime: process.version,
+            detector: this.config.injectionEngine ? 'custom' : 'heuristic',
+            controls: {
+                sql: enabled && this.config.sqlProtection !== false,
+                xss: enabled && this.config.xssProtection !== false,
+                noSql: enabled && this.config.noSqlProtection !== false,
+                payload: enabled && this.config.payloadProtection !== false,
+                rateLimit: enabled && !!this.rateLimiter,
+                securityHeaders: enabled && !!this.headers
+            },
+            inspection: { ...this.limits },
+            counters: { ...this.counters }
+        };
+    }
+
     private report(event: SecurityEvent): void {
+        this.increment(event.action === 'block' ? 'blocked' : 'observedMatches');
         try { this.logger.warn('Security event', { ...event }); } catch { /* logging is best effort */ }
         try {
             const pending = this.config.onThreat?.(event);
-            if (pending) void Promise.resolve(pending).catch(() => undefined);
-        } catch { /* observer must not control requests */ }
+            if (pending) void Promise.resolve(pending).catch(() => this.increment('observerErrors'));
+        } catch { this.increment('observerErrors'); }
     }
 
     middleware(): RequestHandler {
         return async (req, res, next) => {
             if (this.config.enabled === false) { next(); return; }
+            this.increment('inspected');
             try {
                 this.headers?.middleware()(req, res, () => undefined);
                 const rate = this.rateLimiter?.consume(this.rateLimiter.getClientId(req));
@@ -135,9 +187,11 @@ export class SecureShield {
                     }
                 }
             } catch (error) {
+                this.increment('errors');
                 next(error);
                 return;
             }
+            this.increment('passed');
             next();
         };
     }
@@ -153,7 +207,10 @@ export class SecureShield {
 /** One-call middleware with an explicit lifecycle; existing protection defaults are preserved. */
 export function secureShield(options?: ShieldOptions): ManagedRequestHandler {
     const shield = new SecureShield(options);
-    return Object.assign(shield.middleware(), { close: () => shield.close() });
+    return Object.assign(shield.middleware(), {
+        close: () => shield.close(),
+        diagnostics: () => shield.diagnostics()
+    });
 }
 
 export {
