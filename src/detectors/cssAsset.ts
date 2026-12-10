@@ -40,7 +40,26 @@ export function inspectCssAsset(css: string | Buffer, options: CssAssetOptions =
     // Conservative structural heuristic; no extraction of encoded bytes.
     // Avoid counting color-like text inside quoted strings or comments.
     const source = typeof css === 'string' ? css : css.toString('utf8');
-    const clean = source.replace(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g, ' ');
+    const parts: string[] = [];
+    let start = 0;
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        const comment = c === '/' && source[i + 1] === '*';
+        if (!comment && c !== '"' && c !== "'") continue;
+        parts.push(source.slice(start, i), ' ');
+        if (comment) {
+            const end = source.indexOf('*/', i + 2);
+            i = end === -1 ? source.length : end + 1;
+        } else {
+            for (i++; i < source.length; i++) {
+                if (source[i] === '\\') i++;
+                else if (source[i] === c) break;
+            }
+        }
+        start = i + 1;
+    }
+    parts.push(source.slice(start));
+    const clean = parts.join('');
     const colors = new Set<string>();
     let count = 0;
     let declarations = 0;
