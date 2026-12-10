@@ -122,6 +122,22 @@ The middleware and `assessRequest(req)` share the same parsed-input inspection p
 
 Monitor-mode events are deduplicated by detection category and input source within each request. Events remain separate across requests. This reduces repeated reports without disabling field inspection. Detector errors propagate rather than being reported as safe input.
 
+
+### CSS asset protection (experimental, Node.js)
+
+Use the explicit `inspectCssAsset` API to inspect complete local CSS files before publishing or serving them. It can flag unusual stylesheet structure for manual review (including possible CSSHide-style concealment) and enforce trusted build-time SHA-256 integrity. Heuristics are not malware confirmation and do not block by themselves. A clean heuristic result does not guarantee safety.
+
+```ts
+import { inspectCssAsset } from 'secure-shield';
+
+// Pass the exact uncompressed asset bytes and a trusted reviewed build digest.
+const result = inspectCssAsset(cssBuffer, { expectedSha256: trustedManifestDigest });
+// Your asset handler or deployment gate must reject result.decision === 'block'.
+// Send review decisions to your security monitoring workflow.
+```
+
+Without a trusted digest, the API reports suspicious assets or inspection limits as `review`. With a trusted digest it rejects mismatches and oversized inputs. Do not generate the trusted manifest from an unreviewed deployment or accept digests from clients. The default limit is 256 KiB; configure it for larger assets up to 4 MiB. Assessment returns only a decision, reason and byte count. It does not retrieve remote resources, decode hidden content or execute CSS. This API is not automatically applied to Express static assets, uploaded files, CDN responses, or PHP applications. For browser assets, use Subresource Integrity where applicable as an additional control.
+
 ## Native SQL injection and XSS detection
 
 The experimental engine integrates the original C implementation of libinjection using a small shared ABI. Node.js loads a Node-API addon and PHP uses a local shared library.
