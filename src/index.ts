@@ -326,3 +326,6 @@ export { SafeDatabase } from './runtime/database';
 export type { SqlValue, Statement } from './runtime/database';
 export { SecurityMonitor } from './monitor/securityMonitor';
 export type { MonitorOptions, MonitorAlert, MonitorEvent } from './monitor/securityMonitor';
+
+export { inspectCssAsset } from './detectors/cssAsset';
+export type { CssAssetOptions, CssAssetAssessment } from './detectors/cssAsset';
